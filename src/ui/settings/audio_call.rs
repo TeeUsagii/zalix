@@ -26,6 +26,13 @@ pub(super) enum SamplePlaybackMode {
     Denoised,
 }
 
+pub(super) fn device_tests_blocked(s: &AppStore) -> bool {
+    !s.settings_open
+        || s.call_state.is_some()
+        || s.group_call.is_some()
+        || s.app_lock.mode != crate::app::app_lock::Mode::Ready
+}
+
 fn webcam_filter_label(filter: crate::api::WebcamFilter, lang: Lang) -> &'static str {
     match filter {
         crate::api::WebcamFilter::None => t(lang, "Tự nhiên", "Natural"),
@@ -727,6 +734,9 @@ impl SettingsModalView {
             cx.notify();
             return;
         }
+        if device_tests_blocked(self.store.read(cx)) {
+            return;
+        }
         self.audio_call.stop_audio_tests();
         self.audio_call.audio_error = None;
         let stop = Arc::new(AtomicBool::new(false));
@@ -777,6 +787,9 @@ impl SettingsModalView {
                 stop.store(true, Ordering::Relaxed);
             }
             cx.notify();
+            return;
+        }
+        if device_tests_blocked(self.store.read(cx)) {
             return;
         }
         self.audio_call.stop_audio_tests();
@@ -846,6 +859,9 @@ impl SettingsModalView {
             cx.notify();
             return;
         }
+        if device_tests_blocked(self.store.read(cx)) {
+            return;
+        }
         let Some(sample) = self.audio_call.recorded_sample.clone() else {
             return;
         };
@@ -903,6 +919,9 @@ impl SettingsModalView {
             return;
         }
         if self.audio_call.live_loopback.is_some() || self.audio_call.live_loopback_starting {
+            return;
+        }
+        if device_tests_blocked(self.store.read(cx)) {
             return;
         }
         self.audio_call.stop_audio_tests();
@@ -998,6 +1017,9 @@ impl SettingsModalView {
 
     fn start_cam_preview(&mut self, cx: &mut Context<Self>) {
         if self.audio_call.cam_preview_active || self.audio_call.cam_preview_starting {
+            return;
+        }
+        if device_tests_blocked(self.store.read(cx)) {
             return;
         }
         self.audio_call.cam_error = None;
@@ -3111,5 +3133,31 @@ mod tests {
         // 0x0 → fallback 4:3 an toàn.
         let (w0, h0) = fit_preview_rect(540.0, 320.0, 0, 0);
         assert!(w0 <= 540.0 && h0 <= 320.0);
+    }
+
+    #[test]
+    fn device_tests_need_open_settings_no_call_and_an_unlocked_app() {
+        use crate::app::app_lock::Mode;
+        let mut s = AppStore::new();
+        s.settings_open = true;
+        s.app_lock.enter(Mode::Ready);
+        assert!(!device_tests_blocked(&s));
+
+        for mode in [Mode::Unlock, Mode::ConfirmLogout, Mode::Create, Mode::Disable] {
+            s.app_lock.enter(mode);
+            assert!(device_tests_blocked(&s));
+        }
+        s.app_lock.enter(Mode::Ready);
+
+        s.call_state = Some(Default::default());
+        assert!(device_tests_blocked(&s));
+        s.call_state = None;
+
+        s.group_call = Some(Default::default());
+        assert!(device_tests_blocked(&s));
+        s.group_call = None;
+
+        s.settings_open = false;
+        assert!(device_tests_blocked(&s));
     }
 }
