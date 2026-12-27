@@ -2608,7 +2608,19 @@ impl SidebarView {
                     let av_chat = av_card.clone();
                     let st_card = self.store.clone();
                     let st_chat = self.store.clone();
-                    let sub_lbl = if u.is_friend {
+                    let st_card_btn = self.store.clone();
+                    let (is_self, cloud_id) = {
+                        let s = self.store.read(cx);
+                        (
+                            chat_actions::is_self_uid(&s.my_uid, &u.uid),
+                            chat_actions::resolve_cloud_id(s),
+                        )
+                    };
+                    let cloud_for_btn = cloud_id.clone();
+                    let is_self_btn = is_self;
+                    let sub_lbl = if is_self {
+                        t(lang, "Tài khoản của bạn", "Your account")
+                    } else if u.is_friend {
                         t(lang, "Bạn bè", "Friend")
                     } else {
                         t(lang, "Người dùng Zalo", "Zalo user")
@@ -2683,6 +2695,33 @@ impl SidebarView {
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
+                                        if is_self_btn {
+                                            if let Some(cid) = cloud_for_btn.clone() {
+                                                this.close_search(window, cx);
+                                                st_chat.update(cx, |s, cx| {
+                                                    s.rail_tab = 0;
+                                                    s.person_card = None;
+                                                    cx.notify();
+                                                });
+                                                chat_actions::select_thread(
+                                                    st_chat.clone(),
+                                                    cid,
+                                                    cx,
+                                                );
+                                            } else {
+                                                st_card_btn.update(cx, |s, cx| {
+                                                    s.person_card = Some(api::GroupMember {
+                                                        uid: uid_chat.clone(),
+                                                        global: String::new(),
+                                                        name: name_chat.clone(),
+                                                        avatar: av_chat.clone(),
+                                                        admin: false,
+                                                    });
+                                                    cx.notify();
+                                                });
+                                            }
+                                            return;
+                                        }
                                         let uid_open = uid_chat.clone();
                                         api::seed_user_mini(&uid_open, "", &name_chat, &av_chat);
                                         this.close_search(window, cx);
@@ -2692,7 +2731,15 @@ impl SidebarView {
                                             cx,
                                         );
                                     }))
-                                    .child(t(lang, "Nhắn tin", "Message")),
+                                    .child(match (is_self, cloud_id) {
+                                        (true, Some(_)) => {
+                                            t(lang, "Cloud của tôi", "My Cloud")
+                                        }
+                                        (true, None) => {
+                                            t(lang, "Xem hồ sơ", "View profile")
+                                        }
+                                        _ => t(lang, "Nhắn tin", "Message"),
+                                    }),
                             ),
                     );
                 }

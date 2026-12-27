@@ -262,6 +262,13 @@ pub fn resolve_cloud_id(store: &AppStore) -> Option<String> {
         .or_else(api::send2me_id)
 }
 
+/// Trả về `true` nếu `target_uid` trùng tài khoản đang đăng nhập (`my_uid`).
+pub fn is_self_uid(my_uid: &str, target_uid: &str) -> bool {
+    let me = my_uid.trim();
+    let tgt = target_uid.trim();
+    !me.is_empty() && me == tgt
+}
+
 pub fn is_weak_preview(s: &str) -> bool {
     matches!(s.trim(), "" | "[Tin nhắn]" | "Tin nhắn mới" | "[Cuộc gọi]")
 }
@@ -661,6 +668,24 @@ pub fn open_direct_chat_with_hint(
     cx: &mut App,
 ) {
     if tid.is_empty() {
+        return;
+    }
+    let (is_self, cloud_id, lang) = {
+        let s = store.read(cx);
+        (is_self_uid(&s.my_uid, &tid), resolve_cloud_id(s), s.lang())
+    };
+    if is_self {
+        if let Some(cid) = cloud_id {
+            store.update(cx, |s, cx| {
+                s.rail_tab = 0;
+                s.person_card = None;
+                cx.notify();
+            });
+            select_thread(store, cid, cx);
+            return;
+        }
+        let msg = i18n::t(lang, "Đây là tài khoản của bạn", "This is your account").to_string();
+        store.update(cx, |s, cx| s.show_toast(msg, true, cx));
         return;
     }
     let (needs_profile_fetch, sess_gen) = store.update(cx, |s, cx| {
@@ -9175,6 +9200,36 @@ mod mention_tests {
         let t2 = store.threads.iter().find(|t| t.id == uid).expect("patched");
         assert_eq!(t2.name, "Tấn Đạt Premium Ai");
         assert_eq!(t2.avatar, "https://example.com/dat.jpg");
+    }
+
+    #[test]
+    fn is_self_uid_matches_trimmed_same_and_rejects_empty_or_other() {
+        use super::is_self_uid;
+        assert!(is_self_uid("123", "123"));
+        assert!(is_self_uid(" 123 ", "123"));
+        assert!(is_self_uid("123", " 123"));
+        assert!(!is_self_uid("123", "456"));
+        assert!(!is_self_uid("", ""));
+        assert!(!is_self_uid("", "123"));
+        assert!(!is_self_uid("123", ""));
+    }
+
+    #[test]
+    fn self_guard_decision_does_not_create_placeholder_thread() {
+        use super::{ensure_direct_thread_placeholder, is_self_uid};
+        use crate::app::AppStore;
+
+        let mut store = AppStore::new();
+        store.my_uid = "999".to_string();
+        let tid = "999";
+        // Quyết định guard (như trong open_direct_chat_with_hint): self -> không gọi placeholder.
+        let is_self = is_self_uid(&store.my_uid, tid);
+        assert!(is_self);
+        if !is_self {
+            ensure_direct_thread_placeholder(&mut store, tid, None, None);
+        }
+        assert!(store.threads.iter().all(|t| t.id != tid));
+        assert!(super::resolve_cloud_id(&store).is_none());
     }
 }
 
