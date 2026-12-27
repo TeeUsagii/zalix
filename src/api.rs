@@ -3875,9 +3875,13 @@ pub async fn search_messages_filtered(
             from_ts,
             to_ts,
         };
-        core()
-            .search_messages_filtered(&tid, &q, &filter, limit)
-            .unwrap_or_default()
+        match core().search_messages_filtered(&tid, &q, &filter, limit) {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!("[search] db search_messages_filtered failed: {e}");
+                Vec::new()
+            }
+        }
             .into_iter()
             .map(|v| SearchHit {
                 thread_id: str_of(&v, "thread_id"),

@@ -308,7 +308,8 @@ impl ChatPaneView {
                     let q = input.read(cx).value().to_string();
                     if q != this.last_chat_search_query {
                         this.last_chat_search_query = q.clone();
-                        this.search_list_open = !q.trim().is_empty();
+                        this.search_list_open = !q.trim().is_empty()
+                            || this.store.read(cx).chat_search_has_filters();
                         chat_actions::run_chat_search(this.store.clone(), q, cx);
                     }
                 }
@@ -324,7 +325,8 @@ impl ChatPaneView {
             let q = input.read(cx).value().to_string();
             if q != this.last_chat_search_query {
                 this.last_chat_search_query = q.clone();
-                this.search_list_open = !q.trim().is_empty();
+                this.search_list_open = !q.trim().is_empty()
+                    || this.store.read(cx).chat_search_has_filters();
                 chat_actions::run_chat_search(this.store.clone(), q, cx);
             }
         }));
@@ -2243,7 +2245,12 @@ impl ChatPaneView {
                             .hover(move |s| s.bg(pal.surface3))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.search_filter_dropdown = None;
-                                this.search_list_open = false;
+                                this.search_list_open = !this
+                                    .store
+                                    .read(cx)
+                                    .chat_search_q
+                                    .trim()
+                                    .is_empty();
                                 chat_actions::clear_chat_search_filters(
                                     this.store.clone(),
                                     cx,
@@ -2678,6 +2685,7 @@ impl ChatPaneView {
                     div()
                         .id(ElementId::Name(SharedString::from(format!("srch-hit-{hi}-{ts}"))))
                         .w_full()
+                        .flex_shrink_0()
                         .px(px(9.0))
                         .py(px(6.0))
                         .rounded(px(8.0))

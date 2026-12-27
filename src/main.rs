@@ -347,46 +347,48 @@ fn sync_lightbox_window(
                         false
                     }
                 });
-                let mut sl = slot_spawn.borrow_mut();
-                sl.opening = false;
-                if still_open {
-                    sl.handle = Some(handle);
-                    drop(sl);
-                    if want_max_lb {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(80))
-                            .await;
-                        // Zoom lại ở 80ms; nếu KWin/Mutter configure chậm mà ở
-                        // 200ms vẫn chưa maximized thì zoom thêm 1 lần — tuyệt đối
-                        // không zoom khi đã maximized (sẽ hoá thành unmaximize!).
-                        let still_unmaximized = handle
-                            .update(cx, |_, window, _| {
-                                if window.is_maximized() {
-                                    false
-                                } else {
-                                    window.zoom_window();
-                                    true
-                                }
-                            })
-                            .unwrap_or(false);
-                        if still_unmaximized {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(200))
-                                .await;
-                            let _ = handle.update(cx, |_, window, _| {
-                                if !window.is_maximized() {
-                                    window.zoom_window();
-                                }
-                            });
-                        }
+                let close_meta = {
+                    let mut sl = slot_spawn.borrow_mut();
+                    sl.opening = false;
+                    if still_open {
+                        sl.handle = Some(handle);
+                        None
+                    } else {
+                        Some((sl.expect_maximized, sl.opened_at))
                     }
-                } else {
-                    let (expect_max, opened) = (sl.expect_maximized, sl.opened_at);
-                    drop(sl);
+                };
+                if let Some((expect_max, opened)) = close_meta {
                     let _ = handle.update(cx, |_, window, _| {
                         save_lightbox_bounds_guarded(window, expect_max, opened);
                         window.remove_window();
                     });
+                } else if want_max_lb {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(80))
+                        .await;
+                    // Zoom lại ở 80ms; nếu KWin/Mutter configure chậm mà ở
+                    // 200ms vẫn chưa maximized thì zoom thêm 1 lần — tuyệt đối
+                    // không zoom khi đã maximized (sẽ hoá thành unmaximize!).
+                    let still_unmaximized = handle
+                        .update(cx, |_, window, _| {
+                            if window.is_maximized() {
+                                false
+                            } else {
+                                window.zoom_window();
+                                true
+                            }
+                        })
+                        .unwrap_or(false);
+                    if still_unmaximized {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(200))
+                            .await;
+                        let _ = handle.update(cx, |_, window, _| {
+                            if !window.is_maximized() {
+                                window.zoom_window();
+                            }
+                        });
+                    }
                 }
             }
             Err(err) => {

@@ -6847,9 +6847,11 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
         // không tự nhảy tới tin đầu — người dùng tự bấm chọn tin muốn xem.
         let jump_to_first = !trimmed.is_empty();
         let hits = spawn_bg(async move {
+            let t0 = std::time::Instant::now();
             let mut hits =
                 api::search_messages_filtered(&tid_bg, &trimmed_bg, kind, sender_bg.as_deref(), from_ts, None, 100)
                     .await;
+            let db_count = hits.len();
             for (rev_idx, m) in local_msgs.iter().rev().enumerate() {
                 if !local_msg_matches_filter(m, &trimmed_bg, kind, sender_bg.as_deref(), from_ts) {
                     continue;
@@ -6918,6 +6920,16 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
             }
             hits.sort_by(|a, b| b.ts.cmp(&a.ts));
             hits.truncate(200);
+            tracing::debug!(
+                "[search] chat search q_len={} kind={:?} has_sender={} time={:?} db={} total={} elapsed_ms={}",
+                trimmed_bg.chars().count(),
+                kind,
+                sender_bg.is_some(),
+                time_range,
+                db_count,
+                hits.len(),
+                t0.elapsed().as_millis()
+            );
             hits
         })
         .await

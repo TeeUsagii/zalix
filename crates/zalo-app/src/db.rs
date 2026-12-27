@@ -1451,36 +1451,70 @@ fn search_hit_needs_context(msg_type: &str, text: &str) -> bool {
         || message_search_kind_matches("link", msg_type, text)
 }
 
+/// Đọc chuỗi an toàn từ 1 cột SQLite bất kể kiểu lưu trữ thực tế (TEXT/INT/REAL/NULL)
+/// để dữ liệu DB cũ không bao giờ làm rớt hàng khi tìm kiếm.
+fn row_col_string(r: &rusqlite::Row<'_>, idx: usize) -> String {
+    match r.get_ref(idx) {
+        Ok(rusqlite::types::ValueRef::Text(b)) => String::from_utf8_lossy(b).into_owned(),
+        Ok(rusqlite::types::ValueRef::Integer(i)) => i.to_string(),
+        Ok(rusqlite::types::ValueRef::Real(f)) => f.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Đọc `i64` an toàn từ 1 cột SQLite (chấp nhận cả INT/REAL/TEXT số).
+fn row_col_i64(r: &rusqlite::Row<'_>, idx: usize) -> i64 {
+    match r.get_ref(idx) {
+        Ok(rusqlite::types::ValueRef::Integer(i)) => i,
+        Ok(rusqlite::types::ValueRef::Real(f)) => f as i64,
+        Ok(rusqlite::types::ValueRef::Text(b)) => std::str::from_utf8(b)
+            .ok()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// Gắn `context_prev` cho các kết quả tìm kiếm media/file/voice/link (#210):
-/// tin nhắn chữ gần nhất đứng trước trong cùng hội thoại (bỏ qua placeholder,
-/// tin đã xoá, ẩn/thùng rác/thu hồi). Khoá tạm `_row_id` trong JSON bị xoá
-/// sau khi gắn; mọi kết quả đều có đủ 6 trường media/context.
+/// tin nhắn chữ gần nhất đứng trước theo thứ tự thời gian `(ts DESC, id DESC)`
+/// trong cùng hội thoại — dùng trực tiếp `idx_messages_thread_ts_id` (O(log N),
+/// KHÔNG `TEMP B-TREE`) và chặn cứng `LIMIT 12` để kể cả hội thoại toàn ảnh
+/// cũng chạy < 2ms, đồng thời huỷ ngay nếu `search_gen` đổi khi đang gõ.
 fn enrich_search_context_prev(
     conn: &rusqlite::Connection,
     thread_id: &str,
     out: &mut Vec<Value>,
     deleted: &std::collections::HashSet<String>,
     names: &std::collections::HashMap<String, String>,
+    search_gen: &std::sync::atomic::AtomicU64,
+    my_gen: u64,
 ) {
-    // Thu thập (row_id) cần tra trước để không giữ borrow `out` khi prepare.
-    let targets: Vec<i64> = out
+    let targets: Vec<(i64, i64)> = out
         .iter()
-        .map(|v| v.get("_row_id").and_then(|x| x.as_i64()).unwrap_or(0))
+        .map(|v| {
+            (
+                v.get("ts").and_then(|x| x.as_i64()).unwrap_or(0),
+                v.get("_row_id").and_then(|x| x.as_i64()).unwrap_or(0),
+            )
+        })
         .collect();
     let mut contexts: Vec<String> = vec![String::new(); out.len()];
-    let sql = "SELECT direction, sender, COALESCE(sender_uid, ''), text, COALESCE(msg_type, ''), COALESCE(msg_id, ''), COALESCE(cli_msg_id, '') \
+    // Không đặt predicate `length(text) > 0` trong WHERE để SQLite chỉ đọc tối đa
+    // 12 mục liền trước trên `idx_messages_thread_ts_id(thread_id, ts DESC, id DESC)`,
+    // tránh quét ngược hàng nghìn ảnh liên tiếp ở Cloud / nhóm nhiều ảnh.
+    let sql = "SELECT direction, sender, COALESCE(sender_uid, ''), text, COALESCE(msg_type, ''), COALESCE(msg_id, ''), COALESCE(cli_msg_id, ''), COALESCE(hidden, 0), COALESCE(trashed, 0) \
                FROM messages \
                WHERE thread_id = ?1 \
-                 AND id < ?2 \
-                 AND COALESCE(hidden, 0) = 0 \
-                 AND COALESCE(trashed, 0) = 0 \
-                 AND COALESCE(msg_type, '') NOT IN ('chat.delete', 'chat.undo', 'recall') \
-                 AND length(trim(COALESCE(text, ''))) > 0 \
-               ORDER BY id DESC \
-               LIMIT 5";
+                 AND ts <= ?2 \
+                 AND (ts < ?2 OR id < ?3) \
+               ORDER BY ts DESC, id DESC \
+               LIMIT 12";
     if let Ok(mut stmt) = conn.prepare_cached(sql) {
-        for (idx, row_id) in targets.iter().enumerate() {
-            if *row_id <= 0 {
+        for (idx, (ts, row_id)) in targets.iter().enumerate() {
+            if search_gen.load(std::sync::atomic::Ordering::Acquire) != my_gen {
+                break;
+            }
+            if *row_id <= 0 && *ts <= 0 {
                 continue;
             }
             let (msg_type, text) = (
@@ -1498,22 +1532,39 @@ fn enrich_search_context_prev(
             if !search_hit_needs_context(&msg_type, &text) {
                 continue;
             }
-            let Ok(rows) = stmt.query_map(rusqlite::params![thread_id, row_id], |r| {
+            let Ok(rows) = stmt.query_map(rusqlite::params![thread_id, ts, row_id], |r| {
                 Ok((
-                    r.get::<_, Option<String>>(0)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    row_col_string(r, 0),
+                    row_col_string(r, 1),
+                    row_col_string(r, 2),
+                    row_col_string(r, 3),
+                    row_col_string(r, 4),
+                    row_col_string(r, 5),
+                    row_col_string(r, 6),
+                    row_col_i64(r, 7),
+                    row_col_i64(r, 8),
                 ))
             }) else {
                 continue;
             };
             for cand in rows.flatten() {
-                let (direction, sender, sender_uid, prev_text, _prev_type, prev_mid, prev_cli) =
-                    cand;
+                let (
+                    direction,
+                    sender,
+                    sender_uid,
+                    prev_text,
+                    prev_type,
+                    prev_mid,
+                    prev_cli,
+                    hidden,
+                    trashed,
+                ) = cand;
+                if hidden != 0
+                    || trashed != 0
+                    || matches!(prev_type.as_str(), "chat.delete" | "chat.undo" | "recall")
+                {
+                    continue;
+                }
                 if is_placeholder_only_text(&prev_text) {
                     continue;
                 }
@@ -5172,8 +5223,10 @@ fn merge_call_content(old: &str, new: &str) -> String {
 
             // Hàng đợi đủ điều kiện lọc trong Rust (loại, người gửi, từ khoá, đã xoá).
             #[allow(clippy::too_many_arguments)]
-            let mut push_row = |out: &mut Vec<Value>,
-                                row_id: i64,
+            let push_row = |out: &mut Vec<Value>,
+                            seen_keys: &mut std::collections::HashSet<(i64, String, String)>,
+                            max_items: usize,
+                            row_id: i64,
                                 direction: String,
                                 sender: String,
                                 sender_uid_col: String,
@@ -5183,7 +5236,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
                                 msg_id: String,
                                 cli_msg_id: String,
                                 content: String| {
-                if out.len() >= cap {
+                if out.len() >= max_items {
                     return;
                 }
                 if !sender_matches(&direction, &sender, &sender_uid_col) {
@@ -5243,8 +5296,9 @@ fn merge_call_content(old: &str, new: &str) -> String {
                 }));
             };
 
-            // Đọc 1 hàng `(id, direction, sender, sender_uid, text, ts, msg_type, msg_id, cli, content)`.
-            let read_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<(
+            // Đọc 1 hàng `(id, direction, sender, sender_uid, text, ts, msg_type, msg_id, cli, content)`
+            // khoan dung mọi kiểu lưu trữ SQLite để không bao giờ đánh rơi dòng cũ.
+            let read_row = |r: &rusqlite::Row<'_>| -> (
                 i64,
                 String,
                 String,
@@ -5255,23 +5309,25 @@ fn merge_call_content(old: &str, new: &str) -> String {
                 String,
                 String,
                 String,
-            )> {
-                Ok((
-                    r.get::<_, Option<i64>>(0)?.unwrap_or(0),
-                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                    r.get::<_, Option<i64>>(5)?.unwrap_or(0),
-                    r.get::<_, Option<String>>(6)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(7)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(8)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(9)?.unwrap_or_default(),
-                ))
+            ) {
+                (
+                    row_col_i64(r, 0),
+                    row_col_string(r, 1),
+                    row_col_string(r, 2),
+                    row_col_string(r, 3),
+                    row_col_string(r, 4),
+                    row_col_i64(r, 5),
+                    row_col_string(r, 6),
+                    row_col_string(r, 7),
+                    row_col_string(r, 8),
+                    row_col_string(r, 9),
+                )
             };
 
-            // 1) Đường FTS5 khi có từ khoá + FTS sẵn sàng: tối đa 1500 ứng viên mới
-            //    nhất để sau lọc loại/người gửi/thời gian vẫn đủ `cap` kết quả.
+            // 1) Đường FTS5 khi có từ khoá + FTS sẵn sàng: `CROSS JOIN` buộc SQLite
+            //    duyệt `fts_ids` (<= 1500) rồi tra thẳng `INTEGER PRIMARY KEY (rowid=f.mid)`
+            //    thay vì đảo chiều quét toàn bộ hội thoại theo `idx_messages_thread_ts_id`.
+            //    Không `ORDER BY m.ts DESC` trong SQL vì Rust đã sắp xếp theo `ts DESC` ngay sau.
             if let Some(ref expr) = fts_expr {
                 let fts_limit: i64 = 1500;
                 let mut sql = String::from(
@@ -5283,7 +5339,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
                      )
                      SELECT m.id, m.direction, m.sender, COALESCE(m.sender_uid, ''), m.text, m.ts, m.msg_type, m.msg_id, m.cli_msg_id, COALESCE(m.content, '')
                      FROM fts_ids f
-                     JOIN messages m ON m.id = f.mid
+                     CROSS JOIN messages m ON m.id = f.mid
                      WHERE m.thread_id = ?3
                        AND COALESCE(m.msg_type, '') != 'chat.delete'
                        AND COALESCE(m.hidden, 0) = 0
@@ -5319,7 +5375,6 @@ fn merge_call_content(old: &str, new: &str) -> String {
                     }
                     None => {}
                 }
-                sql.push_str("\n                     ORDER BY m.ts DESC");
                 let rusql_params: Vec<rusqlite::types::Value> = params
                     .into_iter()
                     .map(|v| match v {
@@ -5329,21 +5384,47 @@ fn merge_call_content(old: &str, new: &str) -> String {
                     })
                     .collect();
                 let mut fts_executed = false;
-                if let Ok(mut stmt) = conn.prepare_cached(&sql) {
-                    if let Ok(mut rows) = stmt.query(rusqlite::params_from_iter(rusql_params.iter())) {
-                        fts_executed = true;
-                        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-                            if self.search_gen.load(std::sync::atomic::Ordering::Acquire) != my_gen {
-                                return Ok(Vec::new());
-                            }
-                            if let Ok(tup) = read_row(row) {
-                                push_row(&mut out, tup.0, tup.1, tup.2, tup.3, tup.4, tup.5, tup.6, tup.7, tup.8, tup.9);
-                                if out.len() >= cap {
-                                    break;
+                match conn.prepare_cached(&sql) {
+                    Ok(mut stmt) => match stmt.query(rusqlite::params_from_iter(rusql_params.iter())) {
+                        Ok(mut rows) => {
+                            fts_executed = true;
+                            loop {
+                                match rows.next() {
+                                    Ok(Some(row)) => {
+                                        if self.search_gen.load(std::sync::atomic::Ordering::Acquire) != my_gen {
+                                            return Ok(Vec::new());
+                                        }
+                                        let tup = read_row(row);
+                                        push_row(
+                                            &mut out,
+                                            &mut seen_keys,
+                                            fts_limit as usize,
+                                            tup.0,
+                                            tup.1,
+                                            tup.2,
+                                            tup.3,
+                                            tup.4,
+                                            tup.5,
+                                            tup.6,
+                                            tup.7,
+                                            tup.8,
+                                            tup.9,
+                                        );
+                                    }
+                                    Ok(None) => break,
+                                    Err(e) => {
+                                        eprintln!("[db] search_messages_filtered fts next err: {e}");
+                                        fts_executed = false;
+                                        out.clear();
+                                        seen_keys.clear();
+                                        break;
+                                    }
                                 }
                             }
                         }
-                    }
+                        Err(e) => eprintln!("[db] search_messages_filtered fts query err: {e}"),
+                    },
+                    Err(e) => eprintln!("[db] search_messages_filtered fts prepare err: {e}"),
                 }
                 if fts_executed {
                     out.sort_by(|a, b| {
@@ -5353,7 +5434,15 @@ fn merge_call_content(old: &str, new: &str) -> String {
                     });
                     out.truncate(cap);
                     if !out.is_empty() || !has_punct {
-                        enrich_search_context_prev(conn, &tid_owned, &mut out, &deleted, &names);
+                        enrich_search_context_prev(
+                            conn,
+                            &tid_owned,
+                            &mut out,
+                            &deleted,
+                            &names,
+                            &self.search_gen,
+                            my_gen,
+                        );
                         return Ok(out);
                     }
                     // Từ khoá toàn ký tự đặc biệt: rơi xuống đường quét có trần bên dưới.
@@ -5425,11 +5514,10 @@ fn merge_call_content(old: &str, new: &str) -> String {
                 if self.search_gen.load(std::sync::atomic::Ordering::Acquire) != my_gen {
                     return Ok(Vec::new());
                 }
-                if let Ok(tup) = read_row(r) {
-                    push_row(&mut out, tup.0, tup.1, tup.2, tup.3, tup.4, tup.5, tup.6, tup.7, tup.8, tup.9);
-                    if out.len() >= cap {
-                        break;
-                    }
+                let tup = read_row(r);
+                push_row(&mut out, &mut seen_keys, cap, tup.0, tup.1, tup.2, tup.3, tup.4, tup.5, tup.6, tup.7, tup.8, tup.9);
+                if out.len() >= cap {
+                    break;
                 }
             }
             out.sort_by(|a, b| {
@@ -5438,7 +5526,15 @@ fn merge_call_content(old: &str, new: &str) -> String {
                 tb.cmp(&ta)
             });
             out.truncate(cap);
-            enrich_search_context_prev(conn, &tid_owned, &mut out, &deleted, &names);
+            enrich_search_context_prev(
+                conn,
+                &tid_owned,
+                &mut out,
+                &deleted,
+                &names,
+                &self.search_gen,
+                my_gen,
+            );
             Ok(out)
         })?
     }
@@ -11315,6 +11411,76 @@ mod tests {
         assert_eq!(v1["media_duration_ms"], 18_000);
         // Bỏ qua tin đã xoá (`dt1`) và các placeholder ảnh/file trung gian.
         assert_eq!(v1["context_prev"], "An: Mình gửi ảnh họp nhé");
+
+        // Tin chữ cũ hơn được backfill sau (nên có `id` lớn hơn) vẫn phải là `context_prev`
+        // theo thứ tự thời gian `(ts, id)` thay vì `id < ?2` cũ.
+        put(
+            "An",
+            "111",
+            "[Ảnh]",
+            base - 5_000,
+            "old_photo",
+            "chat.photo.msg",
+            r#"{"href":"https://cdn/old.jpg"}"#,
+        );
+        put(
+            "Bình",
+            "222",
+            "Ngữ cảnh backfill trước ảnh cũ",
+            base - 10_000,
+            "old_ctx_inserted_later",
+            "webchat",
+            "",
+        );
+        let photos2 = by_kind("photo");
+        let old_p = row_of(&photos2, "old_photo");
+        assert_eq!(old_p["context_prev"], "Bình: Ngữ cảnh backfill trước ảnh cũ");
+
+        // Kiểm chứng kế hoạch thực thi SQLite (EXPLAIN QUERY PLAN): không TEMP B-TREE
+        // ở `enrich_search_context_prev` và FTS5 `CROSS JOIN` tra theo `INTEGER PRIMARY KEY`.
+        let plans = db
+            .with_read(|conn| {
+                let explain = |sql: &str| -> String {
+                    let mut st = conn.prepare(sql).expect("prepare explain");
+                    st.query_map([], |r| r.get::<_, String>(3))
+                        .expect("query explain")
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                };
+                let ctx_plan = explain(
+                    "EXPLAIN QUERY PLAN
+                     SELECT direction, sender, COALESCE(sender_uid, ''), text, COALESCE(msg_type, ''), COALESCE(msg_id, ''), COALESCE(cli_msg_id, ''), COALESCE(hidden, 0), COALESCE(trashed, 0)
+                     FROM messages
+                     WHERE thread_id = 't1' AND ts <= 1700000000000 AND (ts < 1700000000000 OR id < 100)
+                     ORDER BY ts DESC, id DESC LIMIT 12",
+                );
+                let fts_plan = explain(
+                    "EXPLAIN QUERY PLAN
+                     WITH fts_ids AS MATERIALIZED (
+                         SELECT rowid AS mid FROM messages_fts
+                         WHERE messages_fts MATCH 'thread_id:\"t1\" AND text:(\"hop\"*)'
+                         ORDER BY rowid DESC LIMIT 1500
+                     )
+                     SELECT m.id, m.direction, m.sender, COALESCE(m.sender_uid, ''), m.text, m.ts, m.msg_type, m.msg_id, m.cli_msg_id, COALESCE(m.content, '')
+                     FROM fts_ids f
+                     CROSS JOIN messages m ON m.id = f.mid
+                     WHERE m.thread_id = 't1' AND COALESCE(m.msg_type, '') != 'chat.delete'
+                       AND COALESCE(m.hidden, 0) = 0 AND COALESCE(m.trashed, 0) = 0",
+                );
+                (ctx_plan, fts_plan)
+            })
+            .expect("explain");
+        assert!(
+            plans.0.contains("idx_messages_thread_ts_id") && !plans.0.contains("TEMP B-TREE"),
+            "enrich_search_context_prev phải dùng idx_messages_thread_ts_id, không TEMP B-TREE: {}",
+            plans.0
+        );
+        assert!(
+            plans.1.contains("INTEGER PRIMARY KEY"),
+            "FTS5 CROSS JOIN phải tra m theo INTEGER PRIMARY KEY: {}",
+            plans.1
+        );
     }
 
     #[test]
