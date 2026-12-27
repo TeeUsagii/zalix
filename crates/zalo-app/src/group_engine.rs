@@ -837,7 +837,7 @@ pub async fn start(
     let span = (0x7fffffffu64).saturating_sub(1_000_000_000);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() as u64 ^ (d.as_secs() as u64) << 20)
+        .map(|d| d.subsec_nanos() as u64 ^ d.as_secs() << 20)
         .unwrap_or(0);
     let call_id = 1_000_000_000 + nanos % span.max(1);
     let mut seen_ids: Vec<String> = Vec::new();
@@ -1471,6 +1471,21 @@ fn start_media(core: Arc<AppCore>, ring: GroupRing, gen: u64) {
                 MediaEvent::AudioDeviceFailed(device) => {
                     core4.emit("call-audio-device", json!({"device": device}))
                 }
+                MediaEvent::DeviceBusy {
+                    kind,
+                    device,
+                    holder_profile_id,
+                    holder_name,
+                } => core4.emit(
+                    "media-device-busy",
+                    json!({
+                        "kind": kind,
+                        "device": device,
+                        "holder_profile_id": holder_profile_id,
+                        "holder_name": holder_name,
+                        "is_group": true,
+                    }),
+                ),
                 MediaEvent::PeerEnded => {
                     let _ = hangup(&core4).await;
                     break;
@@ -1630,7 +1645,7 @@ pub async fn hangup(core: &Arc<AppCore>) -> Result<Value, String> {
         Out::Cancel(ring) => {
             glog(core, format!("HANGUP (calling) call={}", ring.call_id));
             record_group_call_badge(core, &ring, 0, "me");
-            emit_ended(core, &ring.call_id, &ring.effective_group_id());
+            emit_ended(core, &ring.call_id, ring.effective_group_id());
             let _ = group_http(core, 12437, &ring.cancel_payload()).await;
             Ok(json!({"ok": true}))
         }
@@ -1639,7 +1654,7 @@ pub async fn hangup(core: &Arc<AppCore>) -> Result<Value, String> {
             if finish.is_some() {
                 record_group_call_badge(core, &ring, duration, "me");
             }
-            emit_ended(core, &ring.call_id, &ring.effective_group_id());
+            emit_ended(core, &ring.call_id, ring.effective_group_id());
             if let Some(finish) = finish {
                 let _ = group_http(core, 12438, &ring.endcall_payload()).await;
                 let _ = group_http(core, 12446, &finish).await;
@@ -1669,7 +1684,7 @@ pub async fn decline(core: &Arc<AppCore>, call_id: &str) -> Result<Value, String
         ring
     };
     glog(core, format!("DECLINE (local dismiss) call={}", ring.call_id));
-    emit_ended(core, &ring.call_id, &ring.effective_group_id());
+    emit_ended(core, &ring.call_id, ring.effective_group_id());
     Ok(json!({"ok": true}))
 }
 
