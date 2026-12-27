@@ -232,15 +232,19 @@ fn sync_lightbox_window(
             });
         }
         let saved = api::lightbox_window_bounds()
-            .filter(|&(_, _, w, h, _)| w >= 960.0 && h >= 640.0);
+            .filter(|&(_, _, w, h, max)| max || (w >= 640.0 && h >= 420.0));
         let (mut bounds, maximized) = match saved {
-            Some((x, y, w, h, max)) => (
-                Bounds::new(
-                    ui::zoom::unscaled_window_origin(x as f64, y as f64),
-                    ui::zoom::unscaled_window_size(w as f64, h as f64),
-                ),
-                max,
-            ),
+            Some((x, y, w, h, max)) => {
+                let rw = w.max(960.0);
+                let rh = h.max(640.0);
+                (
+                    Bounds::new(
+                        ui::zoom::unscaled_window_origin(x as f64, y as f64),
+                        ui::zoom::unscaled_window_size(rw as f64, rh as f64),
+                    ),
+                    max,
+                )
+            }
             None => (
                 Bounds::centered(
                     None,
@@ -352,11 +356,29 @@ fn sync_lightbox_window(
                         cx.background_executor()
                             .timer(std::time::Duration::from_millis(80))
                             .await;
-                        let _ = handle.update(cx, |_, window, _| {
-                            if !window.is_maximized() {
-                                window.zoom_window();
-                            }
-                        });
+                        // Zoom lại ở 80ms; nếu KWin/Mutter configure chậm mà ở
+                        // 200ms vẫn chưa maximized thì zoom thêm 1 lần — tuyệt đối
+                        // không zoom khi đã maximized (sẽ hoá thành unmaximize!).
+                        let still_unmaximized = handle
+                            .update(cx, |_, window, _| {
+                                if window.is_maximized() {
+                                    false
+                                } else {
+                                    window.zoom_window();
+                                    true
+                                }
+                            })
+                            .unwrap_or(false);
+                        if still_unmaximized {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(200))
+                                .await;
+                            let _ = handle.update(cx, |_, window, _| {
+                                if !window.is_maximized() {
+                                    window.zoom_window();
+                                }
+                            });
+                        }
                     }
                 } else {
                     let (expect_max, opened) = (sl.expect_maximized, sl.opened_at);

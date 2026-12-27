@@ -2685,7 +2685,13 @@ impl Render for RootShell {
                 }
                 // Popover menu `⋯` (#250) ngay cạnh dropdown Phân loại, deferred(65)
                 // giống các popover/menu gốc khác (nổi trên modal thường).
-                if let Some(m) = sidebar::render_side_more_popover(&self.store, cx) {
+                if let Some(m) = sidebar::render_side_more_popover(
+                    &self.store,
+                    left_px,
+                    top_px,
+                    (sb_w - 20.0).max(240.0),
+                    cx,
+                ) {
                     root = root.child(gpui::deferred(m).with_priority(65));
                 }
             }

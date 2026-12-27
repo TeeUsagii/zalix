@@ -1631,8 +1631,8 @@ impl SidebarView {
                 .h(px(28.0))
                 .flex()
                 .items_center()
-                .gap(px(5.0))
-                .px(px(11.0))
+                .gap(px(4.0))
+                .px(px(8.0))
                 .rounded_full()
                 .bg(if prior_active {
                     pal.accent_soft
@@ -1688,8 +1688,8 @@ impl SidebarView {
                 .h(px(28.0))
                 .flex()
                 .items_center()
-                .gap(px(5.0))
-                .px(px(11.0))
+                .gap(px(4.0))
+                .px(px(8.0))
                 .rounded_full()
                 .bg(if other_active {
                     pal.accent_soft
@@ -1822,13 +1822,13 @@ impl SidebarView {
 
             let filter_btn = div()
                 .id("side-filter-toggle")
-                .w(px(88.0))
                 .h(px(28.0))
+                .max_w(px(124.0))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(5.0))
-                .px(px(6.0))
+                .gap(px(4.0))
+                .px(px(7.0))
                 .rounded_full()
                 .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
                 .bg(if has_active_filter {
@@ -1872,8 +1872,9 @@ impl SidebarView {
                 .child(left_icon_slot)
                 .child(
                     div()
-                        .flex_1()
                         .min_w_0()
+                        .max_w(px(96.0))
+                        .whitespace_nowrap()
                         .truncate()
                         .child(filter_btn_label),
                 );
@@ -1916,7 +1917,7 @@ impl SidebarView {
                 .w_full()
                 .flex()
                 .items_center()
-                .gap(px(5.0))
+                .gap(px(3.0))
                 .child(tab_prior)
                 .child(tab_other_btn);
 
@@ -6946,10 +6947,16 @@ pub(crate) fn render_side_filter_overlay(
 
 /// Popover menu `⋯` ở cuối thanh tab Tin nhắn (#250): mục "Đánh dấu tất cả đã
 /// đọc" gọi `social_actions::mark_all_notifications_read_now`. Cấu trúc
-/// backdrop + card gọn ~210px giống `render_side_filter_overlay`, bám mép phải
-/// sidebar tại `top(108px)` ngay dưới hàng tab `Ưu tiên / Khác · Phân loại`.
-pub fn render_side_more_popover(store: &Entity<AppStore>, cx: &mut App) -> Option<AnyElement> {
-    let (pal, lang, unread_count, left_px) = {
+/// backdrop + card gọn giống `render_side_filter_overlay`, neo thẳng mép phải
+/// dưới nút `⋯` nhờ toạ độ `(left_px, top_px, width_px)` từ `RootShell`.
+pub fn render_side_more_popover(
+    store: &Entity<AppStore>,
+    left_px: f32,
+    top_px: f32,
+    width_px: f32,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let (pal, lang, unread_count) = {
         let s = store.read(cx);
         if !(s.rail_tab == 0 && s.side_more_open) {
             return None;
@@ -6971,17 +6978,15 @@ pub fn render_side_more_popover(store: &Entity<AppStore>, cx: &mut App) -> Optio
                 ids.insert(n.thread_id.as_str());
             }
         }
-        let sb_w = compute_sidebar_width(s.compact_layout, s.viewport.0);
-        let base_x = if s.mobile_layout { 0.0 } else { 64.0 };
-        let left_px = (base_x + sb_w - 210.0 - 10.0).max(10.0);
         (
             palette(&s.shell_settings.theme),
             s.lang(),
             ids.len() as i64,
-            left_px,
         )
     };
     let has_unread = unread_count > 0;
+    let card_w = 216.0;
+    let card_left = (left_px + width_px - card_w).max(left_px);
 
     let st_backdrop_l = store.clone();
     let st_backdrop_r = store.clone();
@@ -7046,9 +7051,9 @@ pub fn render_side_more_popover(store: &Entity<AppStore>, cx: &mut App) -> Optio
     let dropdown_card = div()
         .id("side-more-dropdown-card")
         .absolute()
-        .top(px(108.0))
-        .left(px(left_px))
-        .w(px(210.0))
+        .top(px(top_px))
+        .left(px(card_left))
+        .w(px(card_w))
         .rounded(px(12.0))
         .bg(pal.glass)
         .border_1()

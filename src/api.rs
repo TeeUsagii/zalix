@@ -3811,6 +3811,18 @@ pub struct SearchHit {
     pub mine: bool,
     /// Loại tin gốc (`chat.photo.msg`, `share.file`, ...); rỗng khi tương thích ngược.
     pub msg_type: String,
+    /// Thumbnail preview (ảnh/video/link) cho kết quả tìm kiếm (#210).
+    pub media_thumb: String,
+    /// URL media/file/voice/link gốc của tin (#210).
+    pub media_url: String,
+    /// Tiêu đề thật: caption ảnh/video, tên tệp, tiêu đề link (#210).
+    pub media_title: String,
+    /// Dung lượng tệp (bytes) nếu là tin file (#210).
+    pub media_size: u64,
+    /// Thời lượng ms nếu là video/voice (#210).
+    pub media_duration_ms: u64,
+    /// Ngữ cảnh tin chữ liền trước trong cùng hội thoại (#210).
+    pub context_prev: String,
 }
 
 pub async fn search_messages(tid: Option<&str>, query: &str, limit: usize) -> Vec<SearchHit> {
@@ -3830,6 +3842,7 @@ pub async fn search_messages(tid: Option<&str>, query: &str, limit: usize) -> Ve
                 ts: v.get("ts").and_then(|x| x.as_i64()).unwrap_or(0),
                 mine: str_of(&v, "from") == "me",
                 msg_type: str_of(&v, "msg_type"),
+                ..Default::default()
             })
             .collect()
     })
@@ -3875,6 +3888,12 @@ pub async fn search_messages_filtered(
                 ts: v.get("ts").and_then(|x| x.as_i64()).unwrap_or(0),
                 mine: str_of(&v, "from") == "me",
                 msg_type: str_of(&v, "msg_type"),
+                media_thumb: str_of(&v, "media_thumb"),
+                media_url: str_of(&v, "media_url"),
+                media_title: str_of(&v, "media_title"),
+                media_size: num_of(&v, "media_size").max(0) as u64,
+                media_duration_ms: num_of(&v, "media_duration_ms").max(0) as u64,
+                context_prev: str_of(&v, "context_prev"),
             })
             .collect()
     })
@@ -6086,17 +6105,33 @@ pub fn related_replies(tid: &str, msg_id: &str, cli_id: &str) -> Vec<Message> {
         .unwrap_or_default()
 }
 
+/// Parse thuần hình học cửa sổ lightbox từ JSON đã lưu: số float (`1376.0`),
+/// số nguyên lẫn chuỗi số đều hợp lệ (lỗi cũ `num_of` chỉ gọi `as_i64()` nên
+/// JSON float luôn về `0`, bị bộ lọc ngưỡng loại bỏ — #249).
+pub(crate) fn parse_lightbox_window_bounds(
+    raw: &str,
+) -> Option<(f32, f32, f32, f32, bool)> {
+    fn float_of(v: &Value, key: &str) -> f32 {
+        match v.get(key) {
+            Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0) as f32,
+            Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0) as f32,
+            _ => 0.0,
+        }
+    }
+    let v: Value = serde_json::from_str(raw).ok()?;
+    Some((
+        float_of(&v, "x"),
+        float_of(&v, "y"),
+        float_of(&v, "w"),
+        float_of(&v, "h"),
+        bool_of(&v, "maximized"),
+    ))
+}
+
 /// Hình học cửa sổ lightbox đã lưu: `(x, y, width, height, maximized)`.
 pub fn lightbox_window_bounds() -> Option<(f32, f32, f32, f32, bool)> {
     let raw = core().db.setting("lightbox_window")?;
-    let v: Value = serde_json::from_str(&raw).ok()?;
-    Some((
-        num_of(&v, "x") as f32,
-        num_of(&v, "y") as f32,
-        num_of(&v, "w") as f32,
-        num_of(&v, "h") as f32,
-        bool_of(&v, "maximized"),
-    ))
+    parse_lightbox_window_bounds(&raw)
 }
 
 pub fn save_lightbox_window_bounds(x: f32, y: f32, w: f32, h: f32, maximized: bool) {
@@ -9543,6 +9578,29 @@ mod tests {
         );
         assert_eq!(chat_search_kind_of("webchat", "chào"), ChatSearchKind::All);
         assert_eq!(SearchHit::default().msg_type, "");
+    }
+
+    #[test]
+    fn lightbox_window_bounds_parses_json_floats_and_integers() {
+        // JSON float do `save_lightbox_window_bounds` ghi (f32) — lỗi #249 cũ
+        // khiến mọi giá trị về 0.0 qua `as_i64()`.
+        let floats = parse_lightbox_window_bounds(
+            r#"{"x":0.0,"y":0.0,"w":1376.0,"h":980.0,"maximized":true}"#,
+        )
+        .expect("float bounds");
+        assert_eq!(floats, (0.0, 0.0, 1376.0, 980.0, true));
+        // JSON int (tương thích ngược / ghi tay) vẫn parse đúng.
+        let ints =
+            parse_lightbox_window_bounds(r#"{"x":12,"y":34,"w":960,"h":640,"maximized":false}"#)
+                .expect("int bounds");
+        assert_eq!(ints, (12.0, 34.0, 960.0, 640.0, false));
+        // Chuỗi số cũng hợp lệ; JSON hỏng -> None thay vì (0,0,0,0) giả tạo.
+        let strs = parse_lightbox_window_bounds(
+            r#"{"x":"5","y":"6.5","w":"800","h":"600","maximized":true}"#,
+        )
+        .expect("string bounds");
+        assert_eq!(strs, (5.0, 6.5, 800.0, 600.0, true));
+        assert_eq!(parse_lightbox_window_bounds("not json"), None);
     }
 
     #[test]

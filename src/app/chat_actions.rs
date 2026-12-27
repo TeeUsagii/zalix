@@ -6733,6 +6733,62 @@ pub(crate) fn local_msg_matches_filter(
     true
 }
 
+/// `true` khi text chỉ là nhãn placeholder mặc định của Zalo (`[Ảnh]`, ...) —
+/// bản cục bộ của `is_placeholder_only_text` phía `zalo-app::db` (#210).
+fn local_is_placeholder_text(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return true;
+    }
+    const PLACEHOLDERS: &[&str] = &[
+        "[ảnh]",
+        "[video]",
+        "[file]",
+        "[tệp]",
+        "[tin nhắn thoại]",
+        "[voice]",
+        "[sticker]",
+        "[hình ảnh]",
+        "[liên kết]",
+        "[photo]",
+        "[image]",
+        "[link]",
+        "[audio]",
+        "[voice message]",
+        "[document]",
+        "[tài liệu]",
+    ];
+    PLACEHOLDERS.contains(&t.to_lowercase().as_str())
+}
+
+/// Ngữ cảnh tin chữ liền trước 1 tin trong `local_msgs` (gần nhất trước `idx`,
+/// bỏ qua placeholder), format `"{sender}: {snippet}"` cắt 88 ký tự (#210).
+fn local_search_context_prev(msgs: &[api::Message], idx: usize) -> String {
+    for cand in msgs[..idx.min(msgs.len())].iter().rev() {
+        if local_is_placeholder_text(&cand.text) {
+            continue;
+        }
+        let snippet: String = cand
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(88)
+            .collect();
+        if snippet.is_empty() {
+            continue;
+        }
+        let who = cand.sender.trim();
+        return if who.is_empty() {
+            snippet
+        } else {
+            format!("{who}: {snippet}")
+        };
+    }
+    String::new()
+}
+
 pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
     let trimmed = q.trim().to_string();
     let prepared = store.update(cx, |s, cx| {
@@ -6794,7 +6850,7 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
             let mut hits =
                 api::search_messages_filtered(&tid_bg, &trimmed_bg, kind, sender_bg.as_deref(), from_ts, None, 100)
                     .await;
-            for m in local_msgs.iter().rev() {
+            for (rev_idx, m) in local_msgs.iter().rev().enumerate() {
                 if !local_msg_matches_filter(m, &trimmed_bg, kind, sender_bg.as_deref(), from_ts) {
                     continue;
                 }
@@ -6804,6 +6860,44 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
                         || (h.ts == m.ts && h.text == m.text)
                 });
                 if !dup {
+                    // Điền preview media từ đính kèm đã parse sẵn + ngữ cảnh
+                    // tin chữ liền trước trong RAM (#210) giống nhánh DB.
+                    let (media_thumb, media_url, media_title, media_size, media_duration_ms) =
+                        match &m.attachment {
+                            Some(a) => {
+                                let title = if local_is_placeholder_text(&a.title) {
+                                    String::new()
+                                } else {
+                                    a.title.clone()
+                                };
+                                match a.kind.as_str() {
+                                    "voice" => (
+                                        String::new(),
+                                        if a.href.is_empty() { a.url.clone() } else { a.href.clone() },
+                                        String::new(),
+                                        0,
+                                        a.size.max(0) as u64,
+                                    ),
+                                    "file" => (
+                                        a.thumb.clone(),
+                                        if a.href.is_empty() { a.url.clone() } else { a.href.clone() },
+                                        title,
+                                        a.size.max(0) as u64,
+                                        0,
+                                    ),
+                                    "link" => (a.thumb.clone(), a.url.clone(), title, 0, 0),
+                                    _ => (
+                                        if a.thumb.is_empty() { a.url.clone() } else { a.thumb.clone() },
+                                        if a.href.is_empty() { a.url.clone() } else { a.href.clone() },
+                                        title,
+                                        0,
+                                        0,
+                                    ),
+                                }
+                            }
+                            None => (String::new(), String::new(), String::new(), 0, 0),
+                        };
+                    let orig_idx = local_msgs.len().saturating_sub(1 + rev_idx);
                     hits.push(api::SearchHit {
                         thread_id: tid_bg.clone(),
                         msg_id: m.id.clone(),
@@ -6813,6 +6907,12 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
                         ts: m.ts,
                         mine: m.mine,
                         msg_type: local_effective_msg_type(m),
+                        media_thumb,
+                        media_url,
+                        media_title,
+                        media_size,
+                        media_duration_ms,
+                        context_prev: local_search_context_prev(&local_msgs, orig_idx),
                     });
                 }
             }

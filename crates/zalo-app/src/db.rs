@@ -1236,6 +1236,339 @@ fn message_search_kind_matches(content_kind: &str, msg_type: &str, text: &str) -
     }
 }
 
+/// `true` khi `text` rỗng hoặc chỉ là nhãn placeholder mặc định của Zalo
+/// (`[Ảnh]`, `[Video]`, ...) — không mang nội dung chữ thật để hiển thị/làm ngữ cảnh.
+fn is_placeholder_only_text(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return true;
+    }
+    const PLACEHOLDERS: &[&str] = &[
+        "[ảnh]",
+        "[video]",
+        "[file]",
+        "[tệp]",
+        "[tin nhắn thoại]",
+        "[voice]",
+        "[sticker]",
+        "[hình ảnh]",
+        "[liên kết]",
+        "[photo]",
+        "[image]",
+        "[link]",
+        "[audio]",
+        "[voice message]",
+        "[document]",
+        "[tài liệu]",
+    ];
+    PLACEHOLDERS.contains(&t.to_lowercase().as_str())
+}
+
+/// Lấy chuỗi đầu tiên không rỗng theo danh sách khoá từ 1 đối tượng JSON tuỳ chọn.
+fn search_json_str<'a>(vs: &[Option<&'a Value>], keys: &[&str]) -> String {
+    for v in vs {
+        if let Some(obj) = v {
+            for k in keys {
+                if let Some(s) = obj.get(*k).and_then(|x| x.as_str()) {
+                    let s = s.trim();
+                    if !s.is_empty() {
+                        return s.to_string();
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// Lấy số nguyên không âm đầu tiên (chấp nhận cả số và chuỗi số) theo khoá.
+fn search_json_u64(vs: &[Option<&Value>], keys: &[&str]) -> u64 {
+    for v in vs {
+        if let Some(obj) = v {
+            for k in keys {
+                if let Some(x) = obj.get(*k) {
+                    let n = match x {
+                        Value::Number(n) => n
+                            .as_u64()
+                            .or_else(|| n.as_f64().map(|f| f.round().max(0.0) as u64)),
+                        Value::String(s) => s.trim().parse::<u64>().ok(),
+                        _ => None,
+                    };
+                    if let Some(n) = n {
+                        if n > 0 {
+                            return n;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
+/// Tên tệp suy từ URL `href` (bỏ query/fragment, giữ nguyên nếu không tách được).
+fn search_filename_from_url(url: &str) -> String {
+    let base = url.split(['?', '#']).next().unwrap_or(url).trim();
+    let name = base.rsplit('/').next().unwrap_or(base).trim();
+    name.to_string()
+}
+
+/// Trích xuất thuần dữ liệu preview media cho 1 kết quả tìm kiếm (#210):
+/// trả `(media_thumb, media_url, media_title, media_size, media_duration_ms)`.
+/// `content` là JSON gốc của tin (có thể chứa `params` dạng chuỗi JSON hoặc
+/// đối tượng, giống `media_from_rows_with_meta` trong `media.rs`).
+fn extract_search_media_preview(
+    msg_type: &str,
+    content: &str,
+    text: &str,
+) -> (String, String, String, u64, u64) {
+    let mt = msg_type.trim().to_lowercase();
+    let c = serde_json::from_str::<Value>(content).unwrap_or(Value::Null);
+    let params_owned: Option<Value> = match c.get("params") {
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok(),
+        Some(v @ Value::Object(_)) => Some(v.clone()),
+        _ => None,
+    };
+    let both: [Option<&Value>; 2] = [Some(&c), params_owned.as_ref()];
+    let params_first: [Option<&Value>; 2] = [params_owned.as_ref(), Some(&c)];
+    let is_photo = mt.contains("photo") || mt.contains("doodle") || mt == "image";
+    let is_video = mt.contains("video");
+    let is_file = mt.contains("file");
+    let is_voice = mt.contains("voice");
+    let is_link = mt.contains("link")
+        || mt.contains("recommended")
+        || mt.contains("webcontent")
+        || text.contains("http://")
+        || text.contains("https://")
+        || text.contains("zalo.me/");
+
+    if is_photo || is_video {
+        let mut media_url = search_json_str(
+            &both,
+            &["href", "hdUrl", "hd", "videoUrl", "fileUrl"],
+        );
+        if media_url.is_empty() {
+            media_url = search_json_str(&params_first, &["href", "url", "rawUrl", "oriUrl"]);
+        }
+        if media_url.is_empty() {
+            media_url = search_json_str(&[Some(&c)], &["rawUrl", "oriUrl"]);
+        }
+        let mut media_thumb = search_json_str(&both, &["thumb"]);
+        if media_thumb.is_empty() {
+            media_thumb = search_json_str(&[params_owned.as_ref()], &["thumbUrl"]);
+        }
+        if media_thumb.is_empty() && is_photo {
+            media_thumb = media_url.clone();
+        }
+        let raw_title = search_json_str(&both, &["title", "description"]);
+        let media_title = if is_placeholder_only_text(&raw_title) {
+            String::new()
+        } else {
+            raw_title
+        };
+        let media_duration_ms = search_json_u64(&params_first, &["duration", "length"]);
+        (media_thumb, media_url, media_title, 0, media_duration_ms)
+    } else if is_file {
+        let media_url = {
+            let u = search_json_str(&[Some(&c)], &["href"]);
+            if !u.is_empty() {
+                u
+            } else {
+                search_json_str(&params_first, &["fileUrl", "url", "href"])
+            }
+        };
+        let mut media_title = {
+            let t = search_json_str(&[Some(&c)], &["title"]);
+            if is_placeholder_only_text(&t) {
+                String::new()
+            } else {
+                t
+            }
+        };
+        if media_title.is_empty() {
+            media_title = search_json_str(&[params_owned.as_ref()], &["fileName"]);
+        }
+        if media_title.is_empty() {
+            let t = search_json_str(&[params_owned.as_ref()], &["title"]);
+            media_title = if is_placeholder_only_text(&t) {
+                String::new()
+            } else {
+                t
+            };
+        }
+        if media_title.is_empty() {
+            media_title = search_filename_from_url(&media_url);
+        }
+        if media_title.is_empty() && !is_placeholder_only_text(text) {
+            media_title = text.trim().to_string();
+        }
+        let media_size = search_json_u64(&params_first, &["fileSize", "size", "totalSize"]);
+        (String::new(), media_url, media_title, media_size, 0)
+    } else if is_voice {
+        let mut media_url = search_json_str(&[Some(&c)], &["href"]);
+        if media_url.is_empty() {
+            media_url = search_json_str(&params_first, &["m4a", "voiceUrl", "href", "url"]);
+        }
+        let media_duration_ms = search_json_u64(&params_first, &["duration", "length"]);
+        (String::new(), media_url, String::new(), 0, media_duration_ms)
+    } else if is_link {
+        let media_thumb = search_json_str(&both, &["thumb", "thumbUrl"]);
+        let mut media_url = search_json_str(&[Some(&c)], &["href"]);
+        if media_url.is_empty() {
+            media_url = search_json_str(&params_first, &["url", "href", "fileUrl"]);
+        }
+        if media_url.is_empty() {
+            if let Some(start) = text.find("http") {
+                let tail = &text[start..];
+                media_url = tail
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches([')', ']', ',', '"', '\''])
+                    .to_string();
+            }
+        }
+        let raw_title = search_json_str(&both, &["title", "description"]);
+        let media_title = if is_placeholder_only_text(&raw_title) {
+            String::new()
+        } else {
+            raw_title
+        };
+        (media_thumb, media_url, media_title, 0, 0)
+    } else {
+        (String::new(), String::new(), String::new(), 0, 0)
+    }
+}
+
+/// Tin nhắn có thuộc nhóm cần ngữ cảnh liền trước khi hiển thị kết quả tìm
+/// kiếm không (media/file/voice/link hoặc text chỉ là placeholder).
+fn search_hit_needs_context(msg_type: &str, text: &str) -> bool {
+    is_placeholder_only_text(text)
+        || message_search_kind_matches("photo", msg_type, text)
+        || message_search_kind_matches("video", msg_type, text)
+        || message_search_kind_matches("file", msg_type, text)
+        || message_search_kind_matches("voice", msg_type, text)
+        || message_search_kind_matches("link", msg_type, text)
+}
+
+/// Gắn `context_prev` cho các kết quả tìm kiếm media/file/voice/link (#210):
+/// tin nhắn chữ gần nhất đứng trước trong cùng hội thoại (bỏ qua placeholder,
+/// tin đã xoá, ẩn/thùng rác/thu hồi). Khoá tạm `_row_id` trong JSON bị xoá
+/// sau khi gắn; mọi kết quả đều có đủ 6 trường media/context.
+fn enrich_search_context_prev(
+    conn: &rusqlite::Connection,
+    thread_id: &str,
+    out: &mut Vec<Value>,
+    deleted: &std::collections::HashSet<String>,
+    names: &std::collections::HashMap<String, String>,
+) {
+    // Thu thập (row_id) cần tra trước để không giữ borrow `out` khi prepare.
+    let targets: Vec<i64> = out
+        .iter()
+        .map(|v| v.get("_row_id").and_then(|x| x.as_i64()).unwrap_or(0))
+        .collect();
+    let mut contexts: Vec<String> = vec![String::new(); out.len()];
+    let sql = "SELECT direction, sender, COALESCE(sender_uid, ''), text, COALESCE(msg_type, ''), COALESCE(msg_id, ''), COALESCE(cli_msg_id, '') \
+               FROM messages \
+               WHERE thread_id = ?1 \
+                 AND id < ?2 \
+                 AND COALESCE(hidden, 0) = 0 \
+                 AND COALESCE(trashed, 0) = 0 \
+                 AND COALESCE(msg_type, '') NOT IN ('chat.delete', 'chat.undo', 'recall') \
+                 AND length(trim(COALESCE(text, ''))) > 0 \
+               ORDER BY id DESC \
+               LIMIT 5";
+    if let Ok(mut stmt) = conn.prepare_cached(sql) {
+        for (idx, row_id) in targets.iter().enumerate() {
+            if *row_id <= 0 {
+                continue;
+            }
+            let (msg_type, text) = (
+                out[idx]
+                    .get("msg_type")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                out[idx]
+                    .get("text")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+            if !search_hit_needs_context(&msg_type, &text) {
+                continue;
+            }
+            let Ok(rows) = stmt.query_map(rusqlite::params![thread_id, row_id], |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                ))
+            }) else {
+                continue;
+            };
+            for cand in rows.flatten() {
+                let (direction, sender, sender_uid, prev_text, _prev_type, prev_mid, prev_cli) =
+                    cand;
+                if is_placeholder_only_text(&prev_text) {
+                    continue;
+                }
+                if is_deleted(deleted, &prev_mid, &prev_cli) {
+                    continue;
+                }
+                let snippet: String = prev_text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let snippet: String = snippet.chars().take(88).collect();
+                if snippet.is_empty() {
+                    continue;
+                }
+                let raw_uid = if !sender_uid.trim().is_empty() {
+                    sender_uid.clone()
+                } else if looks_like_raw_uid_or_gid(&sender) {
+                    sender.clone()
+                } else {
+                    String::new()
+                };
+                let resolved = names
+                    .get(&raw_uid)
+                    .cloned()
+                    .or_else(|| names.get(&sender).cloned())
+                    .unwrap_or_else(|| {
+                        if sender.is_empty() || looks_like_raw_uid_or_gid(&sender) {
+                            String::new()
+                        } else {
+                            sender.clone()
+                        }
+                    });
+                let _ = direction;
+                contexts[idx] = if resolved.trim().is_empty() {
+                    snippet
+                } else {
+                    format!("{}: {}", resolved.trim(), snippet)
+                };
+                break;
+            }
+        }
+    }
+    for (idx, v) in out.iter_mut().enumerate() {
+        if let Some(obj) = v.as_object_mut() {
+            obj.remove("_row_id");
+            obj.entry("context_prev".to_string())
+                .or_insert_with(|| Value::String(contexts[idx].clone()));
+            if contexts[idx].is_empty() {
+                if let Some(slot) = obj.get_mut("context_prev") {
+                    *slot = Value::String(String::new());
+                }
+            } else if let Some(slot) = obj.get_mut("context_prev") {
+                *slot = Value::String(contexts[idx].clone());
+            }
+        }
+    }
+}
+
 /// Hỗ trợ truyền chiều tin nhắn dạng chuỗi (`"me"`, `"them"`) hoặc `bool` (`from_me`).
 pub trait AsMsgDirection {
     fn as_msg_direction(&self) -> &str;
@@ -4761,9 +5094,8 @@ fn merge_call_content(old: &str, new: &str) -> String {
         if q_raw.is_empty() && filter.is_empty() {
             return Ok(Vec::new());
         }
-        if !q_raw.is_empty() && filter.is_empty() {
-            return self.search_messages(Some(&tid_owned), q_raw, limit);
-        }
+        // Từ khoá thuần không lọc: không delegate sang `search_messages` nữa
+        // để kết quả đồng nhất có `media_*`/`context_prev` (#210) ở mọi nhánh.
 
         let cap = limit.min(200);
         let kind = filter
@@ -4841,6 +5173,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
             // Hàng đợi đủ điều kiện lọc trong Rust (loại, người gửi, từ khoá, đã xoá).
             #[allow(clippy::too_many_arguments)]
             let mut push_row = |out: &mut Vec<Value>,
+                                row_id: i64,
                                 direction: String,
                                 sender: String,
                                 sender_uid_col: String,
@@ -4848,7 +5181,8 @@ fn merge_call_content(old: &str, new: &str) -> String {
                                 ts: i64,
                                 msg_type: String,
                                 msg_id: String,
-                                cli_msg_id: String| {
+                                cli_msg_id: String,
+                                content: String| {
                 if out.len() >= cap {
                     return;
                 }
@@ -4888,6 +5222,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
                             sender.clone()
                         }
                     });
+                let preview = extract_search_media_preview(&msg_type, &content, &text);
                 out.push(serde_json::json!({
                     "thread_id": tid_owned.clone(),
                     "from": direction,
@@ -4898,11 +5233,19 @@ fn merge_call_content(old: &str, new: &str) -> String {
                     "msg_type": msg_type,
                     "msgId": msg_id,
                     "cliMsgId": cli_msg_id,
+                    "_row_id": row_id,
+                    "media_thumb": preview.0,
+                    "media_url": preview.1,
+                    "media_title": preview.2,
+                    "media_size": preview.3,
+                    "media_duration_ms": preview.4,
+                    "context_prev": "",
                 }));
             };
 
-            // Đọc 1 hàng `(direction, sender, sender_uid, text, ts, msg_type, msg_id, cli_msg_id)`.
+            // Đọc 1 hàng `(id, direction, sender, sender_uid, text, ts, msg_type, msg_id, cli, content)`.
             let read_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<(
+                i64,
                 String,
                 String,
                 String,
@@ -4911,16 +5254,19 @@ fn merge_call_content(old: &str, new: &str) -> String {
                 String,
                 String,
                 String,
+                String,
             )> {
                 Ok((
-                    r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    r.get::<_, Option<i64>>(0)?.unwrap_or(0),
                     r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                     r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                    r.get::<_, Option<i64>>(4)?.unwrap_or(0),
-                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    r.get::<_, Option<i64>>(5)?.unwrap_or(0),
                     r.get::<_, Option<String>>(6)?.unwrap_or_default(),
                     r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(9)?.unwrap_or_default(),
                 ))
             };
 
@@ -4935,7 +5281,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
                          ORDER BY rowid DESC
                          LIMIT ?2
                      )
-                     SELECT m.direction, m.sender, COALESCE(m.sender_uid, ''), m.text, m.ts, m.msg_type, m.msg_id, m.cli_msg_id
+                     SELECT m.id, m.direction, m.sender, COALESCE(m.sender_uid, ''), m.text, m.ts, m.msg_type, m.msg_id, m.cli_msg_id, COALESCE(m.content, '')
                      FROM fts_ids f
                      JOIN messages m ON m.id = f.mid
                      WHERE m.thread_id = ?3
@@ -4991,7 +5337,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
                                 return Ok(Vec::new());
                             }
                             if let Ok(tup) = read_row(row) {
-                                push_row(&mut out, tup.0, tup.1, tup.2, tup.3, tup.4, tup.5, tup.6, tup.7);
+                                push_row(&mut out, tup.0, tup.1, tup.2, tup.3, tup.4, tup.5, tup.6, tup.7, tup.8, tup.9);
                                 if out.len() >= cap {
                                     break;
                                 }
@@ -5007,6 +5353,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
                     });
                     out.truncate(cap);
                     if !out.is_empty() || !has_punct {
+                        enrich_search_context_prev(conn, &tid_owned, &mut out, &deleted, &names);
                         return Ok(out);
                     }
                     // Từ khoá toàn ký tự đặc biệt: rơi xuống đường quét có trần bên dưới.
@@ -5017,7 +5364,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
             //    FTS chưa sẵn sàng. Trần 10_000 bản ghi mới nhất, dừng khi đủ `cap`.
             let scan_limit: i64 = 10_000;
             let mut sql = String::from(
-                "SELECT direction, sender, COALESCE(sender_uid, ''), text, ts, msg_type, msg_id, cli_msg_id
+                "SELECT id, direction, sender, COALESCE(sender_uid, ''), text, ts, msg_type, msg_id, cli_msg_id, COALESCE(content, '')
                  FROM messages
                  WHERE thread_id = ?1
                    AND COALESCE(msg_type, '') != 'chat.delete'
@@ -5079,7 +5426,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
                     return Ok(Vec::new());
                 }
                 if let Ok(tup) = read_row(r) {
-                    push_row(&mut out, tup.0, tup.1, tup.2, tup.3, tup.4, tup.5, tup.6, tup.7);
+                    push_row(&mut out, tup.0, tup.1, tup.2, tup.3, tup.4, tup.5, tup.6, tup.7, tup.8, tup.9);
                     if out.len() >= cap {
                         break;
                     }
@@ -5091,6 +5438,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
                 tb.cmp(&ta)
             });
             out.truncate(cap);
+            enrich_search_context_prev(conn, &tid_owned, &mut out, &deleted, &names);
             Ok(out)
         })?
     }
@@ -10808,6 +11156,165 @@ mod tests {
             ..Default::default()
         }
         .is_empty());
+    }
+
+    #[test]
+    fn extract_search_media_preview_photo_video_file_voice() {
+        // Ảnh: thumb từ `c.thumb`, url từ `c.href`, title caption thật.
+        let (thumb, url, title, size, dur) = extract_search_media_preview(
+            "chat.photo.msg",
+            r#"{"href":"https://cdn/p.jpg","hdUrl":"https://cdn/hd.jpg","thumb":"https://cdn/pt.jpg","title":"Ảnh họp","params":"{\"thumbUrl\":\"https://cdn/pu.jpg\"}"}"#,
+            "[Ảnh]",
+        );
+        assert_eq!(thumb, "https://cdn/pt.jpg");
+        assert_eq!(url, "https://cdn/p.jpg");
+        assert_eq!(title, "Ảnh họp");
+        assert_eq!((size, dur), (0, 0));
+        // Ảnh không thumb: thumb fallback = url; title placeholder bị lược bỏ.
+        let (thumb, url, title, _, _) = extract_search_media_preview(
+            "chat.photo.msg",
+            r#"{"href":"https://cdn/only.jpg","title":"[Ảnh]"}"#,
+            "[Ảnh]",
+        );
+        assert_eq!((thumb.as_str(), url.as_str(), title.as_str()), ("https://cdn/only.jpg", "https://cdn/only.jpg", ""));
+        // Video: params dạng object, duration giữ nguyên ms (32000 = 32s).
+        let (thumb, url, _, _, dur) = extract_search_media_preview(
+            "chat.video.msg",
+            r#"{"href":"https://cdn/v.mp4","thumb":"https://cdn/vt.jpg","params":{"duration":32000,"videoUrl":"https://cdn/v2.mp4"}}"#,
+            "[Video]",
+        );
+        assert_eq!((thumb.as_str(), url.as_str(), dur), ("https://cdn/vt.jpg", "https://cdn/v.mp4", 32_000));
+        // File: title thật + fileSize dạng chuỗi số trong params JSON string.
+        let (_, url, title, size, _) = extract_search_media_preview(
+            "share.file",
+            r#"{"title":"bao cao.pdf","href":"https://cdn/f.pdf","params":"{\"fileName\":\"bao cao.pdf\",\"fileSize\":\"2048\"}"}"#,
+            "[Tệp]",
+        );
+        assert_eq!((url.as_str(), title.as_str(), size), ("https://cdn/f.pdf", "bao cao.pdf", 2048));
+        // Thoại: url + duration ms từ params.
+        let (_, url, _, _, dur) = extract_search_media_preview(
+            "chat.voice",
+            r#"{"href":"https://cdn/a.m4a","params":"{\"m4a\":\"https://cdn/b.m4a\",\"duration\":14000}"}"#,
+            "",
+        );
+        assert_eq!((url.as_str(), dur), ("https://cdn/a.m4a", 14_000));
+        // Placeholder nhận diện đúng các nhãn mặc định, không nhận chữ thật.
+        assert!(is_placeholder_only_text(""));
+        assert!(is_placeholder_only_text("[Ảnh]"));
+        assert!(is_placeholder_only_text(" [Tin nhắn thoại] "));
+        assert!(!is_placeholder_only_text("Mình gửi ảnh họp nhé"));
+    }
+
+    #[test]
+    fn search_filtered_media_preview_and_context_prev() {
+        const DAY: i64 = 86_400_000;
+        let base: i64 = 1_700_000_000_000;
+        let dir = TempDir::new("search-media-context");
+        let db = Db::open(&dir.0).expect("open db");
+        let put = |sender: &str,
+                   uid: &str,
+                   text: &str,
+                   ts: i64,
+                   mid: &str,
+                   msg_type: &str,
+                   content: &str| {
+            db.cache_message_with_uid(
+                "t1", "them", sender, uid, text, ts, Some(mid), None, msg_type, content,
+            );
+        };
+        put("An", "111", "Mình gửi ảnh họp nhé", base, "t0", "webchat", "");
+        put(
+            "Bình",
+            "222",
+            "[Tệp]",
+            base + DAY,
+            "f1",
+            "share.file",
+            r#"{"title":"bao cao.pdf","href":"https://cdn/f.pdf","params":"{\"fileName\":\"bao cao.pdf\",\"fileSize\":1500000}"}"#,
+        );
+        put(
+            "An",
+            "111",
+            "[Ảnh]",
+            base + 2 * DAY,
+            "p1",
+            "chat.photo.msg",
+            r#"{"href":"https://cdn/p.jpg","thumb":"https://cdn/pt.jpg","title":"Ảnh họp"}"#,
+        );
+        put(
+            "An",
+            "111",
+            "[Ảnh]",
+            base + 3 * DAY,
+            "pmid",
+            "chat.photo.msg",
+            r#"{"href":"https://cdn/p2.jpg","thumb":"https://cdn/pt2.jpg"}"#,
+        );
+        put("An", "111", "đừng đọc tin này", base + 4 * DAY, "dt1", "webchat", "");
+        db.cache_message(
+            "t1",
+            "them",
+            "An",
+            "",
+            base + 4 * DAY + 1000,
+            Some("del1"),
+            None,
+            "chat.delete",
+            "[{\"globalDelMsgId\":\"dt1\"}]",
+        );
+        put(
+            "An",
+            "111",
+            "",
+            base + 5 * DAY,
+            "v1",
+            "chat.voice",
+            r#"{"params":"{\"m4a\":\"https://cdn/a.m4a\",\"duration\":18000}"}"#,
+        );
+
+        let by_kind = |kind: &str| {
+            db.search_messages_filtered(
+                "t1",
+                "",
+                &MessageSearchFilter {
+                    content_kind: Some(kind.to_string()),
+                    ..Default::default()
+                },
+                50,
+            )
+            .expect("filtered search")
+        };
+        let row_of = |rows: &[Value], id: &str| {
+            rows.iter()
+                .find(|r| r["msgId"] == id)
+                .unwrap_or_else(|| panic!("missing {id} in {rows:?}"))
+                .clone()
+        };
+
+        let files = by_kind("file");
+        let f1 = row_of(&files, "f1");
+        assert_eq!(f1["media_title"], "bao cao.pdf");
+        assert_eq!(f1["media_url"], "https://cdn/f.pdf");
+        assert_eq!(f1["media_size"], 1_500_000);
+        assert_eq!(f1["context_prev"], "An: Mình gửi ảnh họp nhé");
+        assert!(f1.get("_row_id").is_none(), "khoá tạm không lọt ra ngoài");
+
+        let photos = by_kind("photo");
+        let p1 = row_of(&photos, "p1");
+        assert_eq!(p1["media_thumb"], "https://cdn/pt.jpg");
+        assert_eq!(p1["media_url"], "https://cdn/p.jpg");
+        assert_eq!(p1["media_title"], "Ảnh họp");
+        // Bỏ qua file placeholder `[Tệp]` ở giữa, lấy tin chữ liền trước thật.
+        assert_eq!(p1["context_prev"], "An: Mình gửi ảnh họp nhé");
+        let pmid = row_of(&photos, "pmid");
+        assert_eq!(pmid["context_prev"], "An: Mình gửi ảnh họp nhé");
+
+        let voices = by_kind("voice");
+        let v1 = row_of(&voices, "v1");
+        assert_eq!(v1["media_url"], "https://cdn/a.m4a");
+        assert_eq!(v1["media_duration_ms"], 18_000);
+        // Bỏ qua tin đã xoá (`dt1`) và các placeholder ảnh/file trung gian.
+        assert_eq!(v1["context_prev"], "An: Mình gửi ảnh họp nhé");
     }
 
     #[test]

@@ -3,6 +3,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
+use crate::i18n::Lang;
+
 const TRAY_TITLE: &str = "Zalux";
 const ORDERING: Ordering = Ordering::SeqCst;
 
@@ -164,6 +166,20 @@ pub fn badge_label(count: i64) -> String {
         "99+".to_string()
     } else {
         count.to_string()
+    }
+}
+
+/// Nhãn SubMenu "Tài khoản (N)" dùng chung cho tray Linux (`ksni`) và
+/// Windows (`show_context_menu`) (#221): thêm 3 khoảng trắng đệm cuối để
+/// trên KDE Plasma / Qt DBusMenu dấu mũi tên `>` không dính sát vào chữ.
+/// Chỉ dùng khi đã có ≥ 2 tài khoản; 1 tài khoản hiện mục phẳng
+/// "Thêm tài khoản mới" thay thế (xem hai nhánh dựng menu bên dưới).
+#[allow(dead_code)] // macOS không có nhánh tray Linux/Windows nào dùng.
+fn accounts_submenu_label(lang: Lang, count: usize) -> String {
+    if lang.is_en() {
+        format!("Accounts ({count})   ")
+    } else {
+        format!("Tài khoản ({count})   ")
     }
 }
 
@@ -457,8 +473,8 @@ mod platform {
 
     use super::{
         BADGE_DIRTY, EVENT_TX, MENU_DIRTY, ORDERING, SHARED_TRAY_ALIVE, TRAY_ALIVE, TRAY_ICON_SIZE,
-        badge_label, bake_badge, menu_event_is_echo, note_installed, tray_icon_rgba, tray_notify,
-        unread_total, window_title,
+        accounts_submenu_label, badge_label, bake_badge, menu_event_is_echo, note_installed,
+        tray_icon_rgba, tray_notify, unread_total, window_title,
     };
     use crate::i18n::{Lang, t};
     use crate::system::{EventTx, profiles, single_instance, window_state};
@@ -668,34 +684,6 @@ mod platform {
             let running_count = items.iter().filter(|p| p.is_running).count().max(1);
             let can_add = items.len() < profiles::MAX_PROFILES;
 
-            let mut account_sub: Vec<ksni::MenuItem<Self>> = Vec::with_capacity(items.len() + 2);
-            for item in &items {
-                let mut label = if item.is_current {
-                    format!("● {}", item.name)
-                } else {
-                    item.name.clone()
-                };
-                if item.unread > 0 {
-                    label.push_str(&format!(" ({})", badge_label(item.unread)));
-                }
-                let target_id = item.id.clone();
-                account_sub.push(
-                    StandardItem {
-                        label,
-                        activate: Box::new(move |_this: &mut Self| {
-                            let id = target_id.clone();
-                            std::thread::spawn(move || {
-                                if let Err(err) = profiles::activate_or_launch_profile(&id) {
-                                    warn!("[tray] mở hồ sơ '{id}' thất bại: {err}");
-                                }
-                            });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                );
-            }
-            account_sub.push(MenuItem::Separator);
             let add_label = if can_add {
                 t(lang, "Thêm tài khoản mới", "Add new account").to_string()
             } else {
@@ -706,7 +694,60 @@ mod platform {
                 )
                 .to_string()
             };
-            account_sub.push(
+            // #221: chỉ 1 tài khoản -> mục phẳng "Thêm tài khoản mới" (không
+            // SubMenu, hết dấu `>` dính chữ trên KDE); ≥2 -> SubMenu có đệm.
+            let account_entry: ksni::MenuItem<Self> = if items.len() > 1 {
+                let mut account_sub: Vec<ksni::MenuItem<Self>> =
+                    Vec::with_capacity(items.len() + 2);
+                for item in &items {
+                    let mut label = if item.is_current {
+                        format!("● {}", item.name)
+                    } else {
+                        item.name.clone()
+                    };
+                    if item.unread > 0 {
+                        label.push_str(&format!(" ({})", badge_label(item.unread)));
+                    }
+                    let target_id = item.id.clone();
+                    account_sub.push(
+                        StandardItem {
+                            label,
+                            activate: Box::new(move |_this: &mut Self| {
+                                let id = target_id.clone();
+                                std::thread::spawn(move || {
+                                    if let Err(err) = profiles::activate_or_launch_profile(&id) {
+                                        warn!("[tray] mở hồ sơ '{id}' thất bại: {err}");
+                                    }
+                                });
+                            }),
+                            ..Default::default()
+                        }
+                        .into(),
+                    );
+                }
+                account_sub.push(MenuItem::Separator);
+                account_sub.push(
+                    StandardItem {
+                        label: add_label.clone(),
+                        enabled: can_add,
+                        activate: Box::new(|_this: &mut Self| {
+                            std::thread::spawn(|| {
+                                if let Err(err) = profiles::create_and_launch_new_profile() {
+                                    warn!("[tray] tạo tài khoản mới thất bại: {err}");
+                                }
+                            });
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+                SubMenu {
+                    label: accounts_submenu_label(lang, items.len()),
+                    submenu: account_sub,
+                    ..Default::default()
+                }
+                .into()
+            } else {
                 StandardItem {
                     label: add_label,
                     enabled: can_add,
@@ -719,8 +760,8 @@ mod platform {
                     }),
                     ..Default::default()
                 }
-                .into(),
-            );
+                .into()
+            };
 
             let mut menu_items: Vec<ksni::MenuItem<Self>> = vec![
                 StandardItem {
@@ -731,12 +772,7 @@ mod platform {
                     ..Default::default()
                 }
                 .into(),
-                SubMenu {
-                    label: t(lang, "Tài khoản", "Accounts").to_string(),
-                    submenu: account_sub,
-                    ..Default::default()
-                }
-                .into(),
+                account_entry,
                 StandardItem {
                     label: t(lang, "Cài đặt", "Settings").to_string(),
                     activate: Box::new(|this: &mut Self| {
@@ -941,9 +977,9 @@ mod platform {
     };
 
     use super::{
-        BADGE_DIRTY, EVENT_TX, MENU_DIRTY, ORDERING, SHARED_TRAY_ALIVE, TRAY_ALIVE, badge_label,
-        bake_badge, base_icon_rgba, menu_event_is_echo, note_installed,
-        rgba_to_premultiplied_bgra, tray_icon_rgba, unread_total, window_title,
+        BADGE_DIRTY, EVENT_TX, MENU_DIRTY, ORDERING, SHARED_TRAY_ALIVE, TRAY_ALIVE,
+        accounts_submenu_label, badge_label, bake_badge, base_icon_rgba, menu_event_is_echo,
+        note_installed, rgba_to_premultiplied_bgra, tray_icon_rgba, unread_total, window_title,
     };
     use crate::i18n::{Lang, t};
     use crate::system::{EventTx, profiles, window_state};
@@ -1200,26 +1236,47 @@ mod platform {
             return;
         }
         let lbl_open = wide_nul(t(lang, "Mở Zalux", "Open Zalux"));
-        let lbl_accounts = wide_nul(t(lang, "Tài khoản", "Accounts"));
         let lbl_settings = wide_nul(t(lang, "Cài đặt", "Settings"));
 
         AppendMenuW(hmenu, MF_STRING, CMD_SHOW_MAIN, lbl_open.as_ptr());
 
-        let hsub = CreatePopupMenu();
-        if !hsub.is_null() {
-            for (idx, item) in items.iter().enumerate() {
-                let mut label = if item.is_current {
-                    format!("● {}", item.name)
-                } else {
-                    item.name.clone()
-                };
-                if item.unread > 0 {
-                    label.push_str(&format!(" ({})", badge_label(item.unread)));
+        // #221: chỉ 1 tài khoản -> mục phẳng "Thêm tài khoản mới" ở menu
+        // chính (không MF_POPUP); ≥2 -> SubMenu nhãn có đệm cuối.
+        if items.len() > 1 {
+            let lbl_accounts = wide_nul(&accounts_submenu_label(lang, items.len()));
+            let hsub = CreatePopupMenu();
+            if !hsub.is_null() {
+                for (idx, item) in items.iter().enumerate() {
+                    let mut label = if item.is_current {
+                        format!("● {}", item.name)
+                    } else {
+                        item.name.clone()
+                    };
+                    if item.unread > 0 {
+                        label.push_str(&format!(" ({})", badge_label(item.unread)));
+                    }
+                    let w = wide_nul(&label);
+                    AppendMenuW(hsub, MF_STRING, CMD_PROFILE_BASE + idx, w.as_ptr());
                 }
-                let w = wide_nul(&label);
-                AppendMenuW(hsub, MF_STRING, CMD_PROFILE_BASE + idx, w.as_ptr());
+                AppendMenuW(hsub, MF_SEPARATOR, 0, ptr::null());
+                let add_lbl = wide_nul(if can_add {
+                    t(lang, "Thêm tài khoản mới", "Add new account")
+                } else {
+                    t(
+                        lang,
+                        "Thêm tài khoản mới (Tối đa 3)",
+                        "Add new account (Max 3)",
+                    )
+                });
+                let flags = if can_add {
+                    MF_STRING
+                } else {
+                    MF_STRING | MF_GRAYED
+                };
+                AppendMenuW(hsub, flags, CMD_ADD_ACCOUNT, add_lbl.as_ptr());
+                AppendMenuW(hmenu, MF_POPUP, hsub as usize, lbl_accounts.as_ptr());
             }
-            AppendMenuW(hsub, MF_SEPARATOR, 0, ptr::null());
+        } else {
             let add_lbl = wide_nul(if can_add {
                 t(lang, "Thêm tài khoản mới", "Add new account")
             } else {
@@ -1234,8 +1291,7 @@ mod platform {
             } else {
                 MF_STRING | MF_GRAYED
             };
-            AppendMenuW(hsub, flags, CMD_ADD_ACCOUNT, add_lbl.as_ptr());
-            AppendMenuW(hmenu, MF_POPUP, hsub as usize, lbl_accounts.as_ptr());
+            AppendMenuW(hmenu, flags, CMD_ADD_ACCOUNT, add_lbl.as_ptr());
         }
 
         AppendMenuW(hmenu, MF_STRING, CMD_SETTINGS, lbl_settings.as_ptr());
@@ -1555,6 +1611,17 @@ mod tests {
         assert_eq!(badge_label(99), "99");
         assert_eq!(badge_label(100), "99+");
         assert_eq!(badge_label(i64::MAX), "99+");
+    }
+
+    #[test]
+    fn accounts_submenu_label_has_count_and_trailing_padding() {
+        use crate::i18n::Lang;
+        assert_eq!(accounts_submenu_label(Lang::Vi, 2), "Tài khoản (2)   ");
+        assert_eq!(accounts_submenu_label(Lang::Vi, 3), "Tài khoản (3)   ");
+        assert_eq!(accounts_submenu_label(Lang::En, 2), "Accounts (2)   ");
+        // 3 khoảng trắng đệm cuối: dấu `>` của DBusMenu không dính vào chữ.
+        assert!(accounts_submenu_label(Lang::Vi, 2).ends_with("   "));
+        assert!(!accounts_submenu_label(Lang::Vi, 2).ends_with("    "));
     }
 
     #[test]

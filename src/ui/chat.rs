@@ -81,6 +81,44 @@ fn search_hit_badge(lang: Lang, kind: api::ChatSearchKind) -> Option<&'static st
     }
 }
 
+/// Định dạng thời lượng media từ mili-giây sang `m:ss` (`14_000` → `"0:14"`,
+/// `125_000` → `"2:05"`, `0` → `""`) cho huy hiệu kết quả tìm kiếm (#210).
+fn fmt_media_duration(ms: u64) -> String {
+    if ms == 0 {
+        return String::new();
+    }
+    let total_secs = ms / 1_000;
+    format!("{}:{:02}", total_secs / 60, total_secs % 60)
+}
+
+/// `true` khi text rỗng hoặc chỉ là nhãn placeholder mặc định của Zalo
+/// (`[Ảnh]`, `[Video]`, ...) — dùng để lược caption thừa ở kết quả tìm kiếm (#210).
+fn search_text_is_placeholder(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return true;
+    }
+    const PLACEHOLDERS: &[&str] = &[
+        "[ảnh]",
+        "[video]",
+        "[file]",
+        "[tệp]",
+        "[tin nhắn thoại]",
+        "[voice]",
+        "[sticker]",
+        "[hình ảnh]",
+        "[liên kết]",
+        "[photo]",
+        "[image]",
+        "[link]",
+        "[audio]",
+        "[voice message]",
+        "[document]",
+        "[tài liệu]",
+    ];
+    PLACEHOLDERS.contains(&t.to_lowercase().as_str())
+}
+
 /// Nhãn song ngữ cho mốc thời gian lọc tìm kiếm (#210).
 fn search_time_label(lang: Lang, range: api::ChatSearchTimeRange) -> &'static str {
     match range {
@@ -2381,7 +2419,7 @@ impl ChatPaneView {
             let mut list_box = div()
                 .id("chat-search-hits-list")
                 .w_full()
-                .max_h(px(260.0))
+                .max_h(px(320.0))
                 .overflow_y_scroll()
                 .track_scroll(&self.search_list_scroll)
                 .px(px(10.0))
@@ -2412,6 +2450,229 @@ impl ChatPaneView {
                 let body_fb = h.text.clone();
                 let who_fb = who.clone();
                 let active_hit = hi == clamped_idx;
+
+                // Huy hiệu loại kèm thời lượng/dung lượng khi có số liệu (#210).
+                let badge_text: Option<String> = badge.map(|b| match hit_kind {
+                    api::ChatSearchKind::Video | api::ChatSearchKind::Voice
+                        if h.media_duration_ms > 0 =>
+                    {
+                        format!("{b} · {}", fmt_media_duration(h.media_duration_ms))
+                    }
+                    api::ChatSearchKind::File if h.media_size > 0 => {
+                        format!("{b} · {}", crate::ui::common::fmt_size(h.media_size as i64))
+                    }
+                    _ => b.to_string(),
+                });
+                // Dòng nội dung chính: caption/tên tệp/thoại/link thật, lược
+                // placeholder `[Ảnh]`/`[Video]` thừa khi đã có ngữ cảnh (#210).
+                let line2_text: Option<String> = match hit_kind {
+                    api::ChatSearchKind::File => Some(
+                        if !h.media_title.trim().is_empty() {
+                            h.media_title.trim().to_string()
+                        } else if !search_text_is_placeholder(&h.text) {
+                            h.text.trim().to_string()
+                        } else {
+                            t(lang, "Tệp", "File").to_string()
+                        }
+                        .chars()
+                        .take(96)
+                        .collect(),
+                    ),
+                    api::ChatSearchKind::Photo | api::ChatSearchKind::Video => {
+                        let caption = if !h.media_title.trim().is_empty() {
+                            Some(h.media_title.trim().to_string())
+                        } else if !search_text_is_placeholder(&h.text) {
+                            Some(h.text.trim().to_string())
+                        } else {
+                            None
+                        };
+                        caption.map(|s| s.chars().take(96).collect())
+                    }
+                    api::ChatSearchKind::Voice => {
+                        Some(t(lang, "Tin nhắn thoại", "Voice message").to_string())
+                    }
+                    api::ChatSearchKind::Link => {
+                        let mut s = if !h.media_title.trim().is_empty() {
+                            h.media_title.trim().to_string()
+                        } else if !h.text.trim().is_empty() {
+                            h.text.trim().to_string()
+                        } else {
+                            h.media_url.clone()
+                        };
+                        if !h.media_title.trim().is_empty()
+                            && !h.media_url.is_empty()
+                            && h.media_url != h.media_title
+                        {
+                            s = format!("{s} · {}", h.media_url);
+                        }
+                        Some(s.chars().take(120).collect())
+                    }
+                    api::ChatSearchKind::All => Some(snippet.clone()),
+                };
+                // Ô preview trái 44×44 / 38×38 theo loại tin (#210): ảnh tải
+                // bất đồng bộ qua `render_async_img`, video phủ nút Play.
+                let preview_tile: Option<AnyElement> = match hit_kind {
+                    api::ChatSearchKind::Photo => {
+                        let src = if !h.media_thumb.is_empty() {
+                            h.media_thumb.as_str()
+                        } else {
+                            h.media_url.as_str()
+                        };
+                        if src.is_empty() {
+                            Some(
+                                div()
+                                    .size(px(44.0))
+                                    .rounded(px(6.0))
+                                    .bg(pal.surface3)
+                                    .border_1()
+                                    .border_color(pal.border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(icon(IconKind::Image, 18.0, pal.muted))
+                                    .into_any_element(),
+                            )
+                        } else {
+                            Some(
+                                div()
+                                    .size(px(44.0))
+                                    .rounded(px(6.0))
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(pal.border)
+                                    .flex_shrink_0()
+                                    .child(crate::ui::common::render_async_img(
+                                        &self.store, src, 120, 0, 44.0, 44.0, 6.0, pal, cx,
+                                    ))
+                                    .into_any_element(),
+                            )
+                        }
+                    }
+                    api::ChatSearchKind::Video => {
+                        let mut tile = div()
+                            .relative()
+                            .size(px(44.0))
+                            .rounded(px(6.0))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex_shrink_0();
+                        if h.media_thumb.is_empty() {
+                            tile = tile
+                                .bg(hexa(0x000000, 0.55))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(IconKind::Play, 16.0, hex(0xffffff)));
+                        } else {
+                            tile = tile.child(crate::ui::common::render_async_img(
+                                &self.store,
+                                &h.media_thumb,
+                                120,
+                                0,
+                                44.0,
+                                44.0,
+                                6.0,
+                                pal,
+                                cx,
+                            ));
+                            tile = tile.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(hexa(0x000000, 0.16))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .size(px(24.0))
+                                            .rounded_full()
+                                            .bg(hexa(0x000000, 0.62))
+                                            .border_1()
+                                            .border_color(hexa(0xffffff, 0.85))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .pl(px(2.0))
+                                            .child(icon(IconKind::Play, 12.0, hex(0xffffff))),
+                                    ),
+                            );
+                        }
+                        Some(tile.into_any_element())
+                    }
+                    api::ChatSearchKind::Voice => Some(
+                        div()
+                            .size(px(38.0))
+                            .rounded(px(8.0))
+                            .bg(pal.accent_soft)
+                            .border_1()
+                            .border_color(hexa(pal.accent_rgb, 0.25))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(icon(IconKind::Mic, 16.0, pal.accent_fg))
+                            .into_any_element(),
+                    ),
+                    api::ChatSearchKind::File => Some(
+                        div()
+                            .size(px(38.0))
+                            .rounded(px(8.0))
+                            .bg(pal.surface3)
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(icon(IconKind::File, 16.0, pal.accent_fg))
+                            .into_any_element(),
+                    ),
+                    api::ChatSearchKind::Link => {
+                        if h.media_thumb.is_empty() {
+                            Some(
+                                div()
+                                    .size(px(38.0))
+                                    .rounded(px(8.0))
+                                    .bg(pal.surface3)
+                                    .border_1()
+                                    .border_color(pal.border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(icon(IconKind::Link, 16.0, pal.accent_fg))
+                                    .into_any_element(),
+                            )
+                        } else {
+                            Some(
+                                div()
+                                    .size(px(38.0))
+                                    .rounded(px(6.0))
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(pal.border)
+                                    .flex_shrink_0()
+                                    .child(crate::ui::common::render_async_img(
+                                        &self.store,
+                                        &h.media_thumb,
+                                        120,
+                                        0,
+                                        38.0,
+                                        38.0,
+                                        6.0,
+                                        pal,
+                                        cx,
+                                    ))
+                                    .into_any_element(),
+                            )
+                        }
+                    }
+                    api::ChatSearchKind::All => None,
+                };
+                let context_prev = h.context_prev.clone();
 
                 list_box = list_box.child(
                     div()
@@ -2455,64 +2716,88 @@ impl ChatPaneView {
                             );
                         }))
                         .flex()
-                        .flex_col()
-                        .gap(px(2.0))
+                        .gap(px(8.0))
+                        .when(preview_tile.is_some(), |el| {
+                            el.child(preview_tile.unwrap())
+                        })
                         .child(
                             div()
-                                .w_full()
+                                .flex_1()
+                                .min_w(px(0.0))
                                 .flex()
-                                .items_center()
-                                .gap(px(6.0))
+                                .flex_col()
+                                .gap(px(2.0))
                                 .child(
                                     div()
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(pal.accent_fg)
-                                        .whitespace_nowrap()
-                                        .flex_shrink_0()
-                                        .child(format!("#{}", hi + 1)),
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(pal.accent_fg)
+                                                .whitespace_nowrap()
+                                                .flex_shrink_0()
+                                                .child(format!("#{}", hi + 1)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .text_size(px(11.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(pal.accent_fg)
+                                                .whitespace_nowrap()
+                                                .truncate()
+                                                .child(who),
+                                        )
+                                        .when(badge_text.is_some(), |el| {
+                                            el.child(
+                                                div()
+                                                    .px(px(5.0))
+                                                    .py(px(1.0))
+                                                    .rounded(px(5.0))
+                                                    .bg(pal.accent_soft)
+                                                    .text_size(px(10.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(pal.accent_fg)
+                                                    .whitespace_nowrap()
+                                                    .flex_shrink_0()
+                                                    .child(format!(
+                                                        "[{}]",
+                                                        badge_text.unwrap_or_default()
+                                                    )),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(pal.faint)
+                                                .whitespace_nowrap()
+                                                .flex_shrink_0()
+                                                .child(when),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(pal.accent_fg)
-                                        .whitespace_nowrap()
-                                        .truncate()
-                                        .child(who),
-                                )
-                                .when(badge.is_some(), |el| {
+                                .when(line2_text.is_some(), |el| {
                                     el.child(
                                         div()
-                                            .px(px(5.0))
-                                            .py(px(1.0))
-                                            .rounded(px(5.0))
-                                            .bg(pal.accent_soft)
-                                            .text_size(px(10.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(pal.accent_fg)
-                                            .whitespace_nowrap()
-                                            .flex_shrink_0()
-                                            .child(format!("[{}]", badge.unwrap_or_default())),
+                                            .text_size(px(12.0))
+                                            .text_color(pal.text2)
+                                            .truncate()
+                                            .child(line2_text.unwrap_or_default()),
                                     )
                                 })
-                                .child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .text_color(pal.faint)
-                                        .whitespace_nowrap()
-                                        .flex_shrink_0()
-                                        .child(when),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(pal.text2)
-                                .truncate()
-                                .child(snippet),
+                                .when(!context_prev.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(pal.muted)
+                                            .truncate()
+                                            .child(format!("↳ {context_prev}")),
+                                    )
+                                }),
                         ),
                 );
             }
@@ -3872,4 +4157,27 @@ pub(crate) fn render_group_greeting_card(
         .justify_center()
         .child(card)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fmt_media_duration_formats_mss() {
+        assert_eq!(fmt_media_duration(0), "");
+        assert_eq!(fmt_media_duration(14_000), "0:14");
+        assert_eq!(fmt_media_duration(125_000), "2:05");
+        assert_eq!(fmt_media_duration(999), "0:00");
+        assert_eq!(fmt_media_duration(60_000), "1:00");
+    }
+
+    #[test]
+    fn search_text_is_placeholder_only_defaults() {
+        assert!(search_text_is_placeholder(""));
+        assert!(search_text_is_placeholder("[Ảnh]"));
+        assert!(search_text_is_placeholder(" [Video] "));
+        assert!(search_text_is_placeholder("[Tin nhắn thoại]"));
+        assert!(!search_text_is_placeholder("Mình gửi ảnh họp nhé"));
+    }
 }
