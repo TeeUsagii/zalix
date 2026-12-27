@@ -6,6 +6,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Cờ truyền khi tự khởi động cùng hệ thống (#238): chỉ khi có cờ này (hoặc
+/// `--minimized`) công tắc "Khởi động thu nhỏ xuống khay" mới ẩn cửa sổ.
+pub const AUTOSTART_ARG: &str = "--autostart";
+/// Cờ tường minh buộc khởi động thu nhỏ xuống khay kể cả khi mở tay (#238).
+pub const MINIMIZED_ARG: &str = "--minimized";
+
 /// Hình học cửa sổ. Lưu **pixel vật lý** + scale factor lúc ghi để khôi phục
 /// chính xác trên cùng màn hình; đổi DPI thì xấp xỉ chấp nhận được (giới hạn
 /// có chủ đích, đã ghi chú ở báo cáo).
@@ -977,9 +983,19 @@ fn settings_mutex() -> &'static std::sync::Mutex<ShellSettings> {
                 .map(PathBuf::from)
                 .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             {
-                let exists = base.join("autostart").join("zalux-r.desktop").is_file();
+                let desktop_path = base.join("autostart").join("zalux-r.desktop");
+                let exists = desktop_path.is_file();
                 if st.autostart != exists {
                     st.autostart = exists;
+                }
+                // Tự nâng cấp entry cũ (v1.5.0) thiếu cờ `--autostart` (#238).
+                if st.autostart && zalo_app::profile::is_default_profile() {
+                    let lacks_flag = fs::read_to_string(&desktop_path)
+                        .map(|c| !c.contains(AUTOSTART_ARG))
+                        .unwrap_or(false);
+                    if lacks_flag {
+                        sync_autostart(true);
+                    }
                 }
             }
         }
@@ -988,9 +1004,29 @@ fn settings_mutex() -> &'static std::sync::Mutex<ShellSettings> {
             if let Some(exists) = query_windows_autostart_enabled() {
                 if st.autostart != exists {
                     st.autostart = exists;
-                } else if exists {
-                    // Nếu người dùng di chuyển thư mục Portable .exe, tự cập nhật lại đường dẫn Run key.
+                }
+                if st.autostart {
+                    // Tự cập nhật đường dẫn Run key (Portable đã di chuyển) và
+                    // bổ sung cờ `--autostart` cho entry cũ (#238).
                     sync_autostart(true);
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // Tự nâng cấp entry cũ thiếu cờ `--autostart` trong LaunchAgent plist (#238).
+            if st.autostart && zalo_app::profile::is_default_profile() {
+                if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from) {
+                    let plist_path = home
+                        .join("Library")
+                        .join("LaunchAgents")
+                        .join("io.zalux.ZaluxR.plist");
+                    let lacks_flag = fs::read_to_string(&plist_path)
+                        .map(|c| !c.contains(AUTOSTART_ARG))
+                        .unwrap_or(false);
+                    if lacks_flag {
+                        sync_autostart(true);
+                    }
                 }
             }
         }
@@ -1004,6 +1040,38 @@ pub fn settings() -> ShellSettings {
         .lock()
         .map(|s| s.clone())
         .unwrap_or_default()
+}
+
+/// Nội dung file `.desktop` autostart trên Linux — luôn kèm cờ `--autostart` (#238).
+#[allow(dead_code)]
+pub(crate) fn linux_autostart_content(exe: &str) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Zalux\nComment=Zalo Desktop Client\nExec=\"{exe}\" {AUTOSTART_ARG}\nTerminal=false\nCategories=Network;InstantMessaging;\nX-GNOME-Autostart-enabled=true\n"
+    )
+}
+
+/// Giá trị Run key trên Windows — luôn kèm cờ `--autostart` (#238).
+#[allow(dead_code)]
+pub(crate) fn windows_autostart_value(exe: &str) -> String {
+    format!("\"{exe}\" {AUTOSTART_ARG}")
+}
+
+/// Nội dung LaunchAgent plist trên macOS — luôn kèm cờ `--autostart` (#238).
+#[allow(dead_code)]
+pub(crate) fn macos_autostart_plist(exe: &str) -> String {
+    let exe_escaped = xml_escape_plist(exe);
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+  <key>Label</key><string>io.zalux.ZaluxR</string>\n\
+  <key>ProgramArguments</key>\n\
+  <array><string>{exe_escaped}</string><string>{AUTOSTART_ARG}</string></array>\n\
+  <key>RunAtLoad</key><true/>\n\
+</dict>\n\
+</plist>\n"
+    )
 }
 
 /// Đồng bộ file XDG autostart (`~/.config/autostart/zalux-r.desktop`) trên Linux.
@@ -1028,9 +1096,7 @@ pub fn sync_autostart(enabled: bool) {
         .ok()
         .and_then(|p| p.to_str().map(str::to_string))
         .unwrap_or_else(|| "zalux-r".to_string());
-    let content = format!(
-        "[Desktop Entry]\nType=Application\nName=Zalux\nComment=Zalo Desktop Client\nExec=\"{exe}\"\nTerminal=false\nCategories=Network;InstantMessaging;\nX-GNOME-Autostart-enabled=true\n"
-    );
+    let content = linux_autostart_content(&exe);
     if fs::create_dir_all(&dir).is_ok() {
         let _ = fs::write(&path, content);
     }
@@ -1074,7 +1140,7 @@ pub fn sync_autostart(enabled: bool) {
         let Ok(exe) = std::env::current_exe() else {
             return;
         };
-        let quoted = format!("\"{}\"", exe.to_string_lossy());
+        let quoted = windows_autostart_value(&exe.to_string_lossy());
         cmd.args(["add", RUN_KEY, "/v", "Zalux", "/t", "REG_SZ", "/d", &quoted, "/f"]);
     } else {
         cmd.args(["delete", RUN_KEY, "/v", "Zalux", "/f"]);
@@ -1085,6 +1151,9 @@ pub fn sync_autostart(enabled: bool) {
 /// Đồng bộ tự khởi động trên macOS qua `~/Library/LaunchAgents/io.zalux.ZaluxR.plist`.
 #[cfg(target_os = "macos")]
 pub fn sync_autostart(enabled: bool) {
+    if !zalo_app::profile::is_default_profile() {
+        return;
+    }
     let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from) else {
         return;
     };
@@ -1097,19 +1166,7 @@ pub fn sync_autostart(enabled: bool) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let exe_escaped = xml_escape_plist(&exe.to_string_lossy());
-    let plist = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-<plist version=\"1.0\">\n\
-<dict>\n\
-  <key>Label</key><string>io.zalux.ZaluxR</string>\n\
-  <key>ProgramArguments</key>\n\
-  <array><string>{exe_escaped}</string></array>\n\
-  <key>RunAtLoad</key><true/>\n\
-</dict>\n\
-</plist>\n"
-    );
+    let plist = macos_autostart_plist(&exe.to_string_lossy());
     if fs::create_dir_all(&dir).is_ok() {
         let _ = fs::write(&plist_path, plist);
     }
@@ -1852,5 +1909,27 @@ mod tests {
             serde_json::from_str(r#"{"hotkeys":{"toggle_sidebar":"mod+j"}}"#).unwrap();
         assert_eq!(partial.hotkeys.toggle_sidebar, "mod+j");
         assert_eq!(partial.hotkeys.find_in_chat, "mod+f");
+    }
+
+    #[test]
+    fn autostart_contents_all_carry_autostart_flag() {
+        let linux = linux_autostart_content("/usr/bin/zalux-r");
+        assert!(
+            linux.contains("Exec=\"/usr/bin/zalux-r\" --autostart"),
+            "desktop entry phải truyền --autostart: {linux}"
+        );
+        assert_eq!(
+            windows_autostart_value(r"C:\Apps\Zalux\zalux-r.exe"),
+            r#""C:\Apps\Zalux\zalux-r.exe" --autostart"#
+        );
+        let plist = macos_autostart_plist("/Applications/Zalux.app/Contents/MacOS/Zalux");
+        assert!(
+            plist.contains(
+                "<string>/Applications/Zalux.app/Contents/MacOS/Zalux</string><string>--autostart</string>"
+            ),
+            "plist phải truyền --autostart: {plist}"
+        );
+        assert_eq!(AUTOSTART_ARG, "--autostart");
+        assert_eq!(MINIMIZED_ARG, "--minimized");
     }
 }

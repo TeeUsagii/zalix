@@ -5984,28 +5984,76 @@ pub async fn join_group_by_link(link: &str) -> Result<i64, String> {
 }
 
 /// Mã mời nếu `url` là link tham gia nhóm Zalo (`zalo.me/g/<code>`), để mở
-/// xem trước trong app thay vì trình duyệt (#122). Chấp nhận cả dạng thiếu scheme.
+/// xem trước trong app thay vì trình duyệt (#122, #239). Chấp nhận scheme/host
+/// không phân biệt hoa thường (`http://`/`https://`, `zalo.me`/`www.zalo.me`),
+/// dạng thiếu scheme, URL `zalo://` chứa đoạn `zalo.me/g/<code>`, và cắt dấu
+/// câu cuối câu bị dính theo link (`)`, `.`, `,`, `]`, `>`, `"`, `'`).
 pub fn group_invite_link_code(url: &str) -> Option<String> {
-    let trimmed = url.trim();
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .unwrap_or(trimmed);
-    let after_host = rest
-        .strip_prefix("zalo.me/")
-        .or_else(|| rest.strip_prefix("www.zalo.me/"))?;
-    let code = after_host.strip_prefix("g/")?;
-    let code = code
+    fn trim_trailing_punct(s: &str) -> &str {
+        s.trim_end_matches([')', '.', ',', ']', '>', '"', '\''])
+    }
+    let trimmed = trim_trailing_punct(
+        url.trim()
+            .trim_start_matches(['(', '[', '{', '"', '\'', '<']),
+    );
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Bản sao ASCII-lowercase giữ nguyên độ dài byte để cắt theo chỉ số an toàn.
+    let lower = trimmed.to_ascii_lowercase();
+    let (rest, rest_lower, is_zalo_scheme) = if let Some(r) = lower.strip_prefix("https://") {
+        (&trimmed[8..], r, false)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        (&trimmed[7..], r, false)
+    } else if let Some(r) = lower.strip_prefix("zalo://") {
+        (&trimmed[7..], r, true)
+    } else {
+        (trimmed, lower.as_str(), false)
+    };
+    // Độ lệch scheme (`https://`/`http://`/`zalo://`/không có) trong chuỗi gốc:
+    // `code_start` tính theo `rest` phải cộng thêm độ lệch này khi cắt `trimmed`.
+    let scheme_len = trimmed.len() - rest.len();
+    // Dạng chuẩn: phần còn lại bắt đầu bằng host `zalo.me/g/` (hoặc `www.`).
+    let after_host_lower = rest_lower
+        .strip_prefix("www.zalo.me/")
+        .or_else(|| rest_lower.strip_prefix("zalo.me/"));
+    let code_start = match after_host_lower {
+        Some(after) => {
+            let host_len = rest_lower.len() - after.len();
+            let after_g = after.strip_prefix("g/")?;
+            host_len + (after.len() - after_g.len())
+        }
+        None => {
+            // `zalo://...` chứa tham số/đoạn `zalo.me/g/<code>` ở phía sau.
+            if !is_zalo_scheme {
+                return None;
+            }
+            let idx = rest_lower.find("zalo.me/g/")?;
+            let before = &rest_lower[..idx];
+            let boundary_ok = before.is_empty()
+                || before.ends_with(['/', '.', '=', '?', '&', ':', '%']);
+            if !boundary_ok {
+                return None;
+            }
+            idx + "zalo.me/g/".len()
+        }
+    };
+    let raw_code = trimmed[scheme_len + code_start..]
         .split(['?', '#', '/'])
         .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
+        .unwrap_or("");
+    let code = trim_trailing_punct(raw_code.trim()).to_string();
     if code.is_empty() {
         None
     } else {
         Some(code)
     }
+}
+
+/// Link mời nhóm chuẩn hoá `https://zalo.me/g/<code>` từ mọi biến thể URL (#239),
+/// dùng để chuyển tiếp qua CLI/single-instance và nạp vào preview trong app.
+pub fn canonical_group_invite_link(url: &str) -> Option<String> {
+    group_invite_link_code(url).map(|code| format!("https://zalo.me/g/{code}"))
 }
 
 pub async fn update_group_settings(gid: &str, settings: &GroupSettings) -> Result<(), String> {
@@ -9338,6 +9386,76 @@ mod tests {
         assert_eq!(group_invite_link_code("https://example.com/g/abc"), None);
         assert_eq!(group_invite_link_code("https://zalo.me/someuser"), None);
         assert_eq!(group_invite_link_code("not a url"), None);
+    }
+
+    #[test]
+    fn group_invite_link_code_variants_and_canonical() {
+        // Scheme/host không phân biệt hoa thường.
+        assert_eq!(
+            group_invite_link_code("HTTPS://ZALO.ME/g/AbC123"),
+            Some("AbC123".into())
+        );
+        assert_eq!(
+            group_invite_link_code("Http://WWW.ZALO.ME/g/code9"),
+            Some("code9".into())
+        );
+        // Thiếu scheme + host www.
+        assert_eq!(
+            group_invite_link_code("WWW.ZALO.ME/g/plain1"),
+            Some("plain1".into())
+        );
+        // URL zalo:// chứa đoạn zalo.me/g/<code>.
+        assert_eq!(
+            group_invite_link_code("zalo://open?link=https://zalo.me/g/deep42"),
+            Some("deep42".into())
+        );
+        assert_eq!(
+            group_invite_link_code("ZALO://zalo.me/g/direct7"),
+            Some("direct7".into())
+        );
+        // Dấu câu cuối câu bị dính theo link được cắt sạch.
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/abc123XYZ."),
+            Some("abc123XYZ".into())
+        );
+        assert_eq!(
+            group_invite_link_code("(https://zalo.me/g/abc123XYZ)"),
+            Some("abc123XYZ".into())
+        );
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/trail9,"),
+            Some("trail9".into())
+        );
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/trail9]"),
+            Some("trail9".into())
+        );
+        assert_eq!(
+            group_invite_link_code("\"https://zalo.me/g/trail9\""),
+            Some("trail9".into())
+        );
+        assert_eq!(
+            group_invite_link_code("<https://zalo.me/g/trail9>"),
+            Some("trail9".into())
+        );
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/trail9?x=1."),
+            Some("trail9".into())
+        );
+        // Host khác / host giả mạo không có ranh giới host hợp lệ.
+        assert_eq!(group_invite_link_code("https://evilzalo.me/g/abc"), None);
+        assert_eq!(group_invite_link_code("https://zalo.me/g/"), None);
+        assert_eq!(group_invite_link_code("https://zalo.me/g/)"), None);
+        // Canonical hoá.
+        assert_eq!(
+            canonical_group_invite_link("zalo.me/g/xyz789?from=chat"),
+            Some("https://zalo.me/g/xyz789".into())
+        );
+        assert_eq!(
+            canonical_group_invite_link("HTTPS://WWW.ZALO.ME/g/Code42/extra"),
+            Some("https://zalo.me/g/Code42".into())
+        );
+        assert_eq!(canonical_group_invite_link("https://example.com/g/abc"), None);
     }
 
     #[test]

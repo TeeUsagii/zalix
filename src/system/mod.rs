@@ -201,6 +201,22 @@ pub fn should_start_hidden(start_minimized: bool, has_session: bool, tray_availa
     start_minimized && has_session && tray_available
 }
 
+/// Quyết định ẩn cửa sổ lúc khởi động (#238): công tắc "Khởi động thu nhỏ
+/// xuống khay" chỉ có hiệu lực khi tiến trình được tự khởi động cùng hệ
+/// thống (`--autostart`); mở thủ công luôn hiện cửa sổ đầy đủ. Cờ tường minh
+/// `--minimized` luôn ẩn (kể cả khi mở tay).
+pub fn should_start_hidden_for_launch(
+    start_minimized: bool,
+    has_session: bool,
+    tray_available: bool,
+    launched_via_autostart: bool,
+    explicit_minimized_flag: bool,
+) -> bool {
+    has_session
+        && tray_available
+        && (explicit_minimized_flag || (start_minimized && launched_via_autostart))
+}
+
 pub fn startup_window_plan() -> StartupWindowPlan {
     let dir = window_state::shell_data_dir();
     let has_saved_session = std::fs::read_to_string(dir.join("session.json"))
@@ -346,6 +362,22 @@ mod tests {
                 flags == 7
             );
         }
+    }
+
+    #[test]
+    fn hidden_for_launch_only_via_autostart_or_explicit_flag() {
+        // Mở thủ công với công tắc thu nhỏ bật -> hiện cửa sổ đầy đủ.
+        assert!(!should_start_hidden_for_launch(true, true, true, false, false));
+        // Tự khởi động cùng hệ thống + công tắc bật + có session + có tray -> ẩn.
+        assert!(should_start_hidden_for_launch(true, true, true, true, false));
+        // Tự khởi động nhưng công tắc tắt -> hiện cửa sổ.
+        assert!(!should_start_hidden_for_launch(false, true, true, true, false));
+        // Cờ tường minh --minimized -> ẩn kể cả khi mở tay.
+        assert!(should_start_hidden_for_launch(false, true, true, false, true));
+        assert!(should_start_hidden_for_launch(true, true, true, false, true));
+        // Thiếu session hoặc tray -> không bao giờ ẩn.
+        assert!(!should_start_hidden_for_launch(true, false, true, true, true));
+        assert!(!should_start_hidden_for_launch(true, true, false, true, true));
     }
 
     #[test]

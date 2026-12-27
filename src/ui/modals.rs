@@ -4211,6 +4211,7 @@ impl GlobalModalsView {
         };
         let has_url = !preview.url.trim().is_empty();
         let url_open = preview.url.clone();
+        let st_link = self.store.clone();
         let when = if preview.ts > 0 {
             fmt_rel_time(preview.ts, lang)
         } else {
@@ -4368,8 +4369,12 @@ impl GlobalModalsView {
                                         .text_color(pal.accent_fg)
                                         .underline()
                                         .cursor_pointer()
-                                        .on_click(move |_, _, _| {
-                                            crate::app::open_external(&url_open);
+                                        .on_click(move |_, _, cx| {
+                                            crate::app::social_actions::open_link(
+                                                &st_link,
+                                                &url_open,
+                                                cx,
+                                            );
                                         })
                                         .child(preview.url.clone()),
                                 )

@@ -92,6 +92,17 @@ pub fn wake_for_quit() {
     tray_notify().notify_one();
 }
 
+/// Đẩy yêu cầu mở link (đặc biệt link mời nhóm `zalo.me/g/...` chuyển tiếp từ
+/// tiến trình thứ hai qua CLI/single-instance, #239) tới luồng UI qua `system-event`.
+pub fn request_open_link(url: String) {
+    if let Some(tx) = EVENT_TX.get() {
+        let _ = tx.send((
+            "system-event".to_string(),
+            serde_json::json!({ "action": "open-link", "url": url }),
+        ));
+    }
+}
+
 pub fn request_open_thread(thread_id: String) {
     if let Some(tx) = EVENT_TX.get() {
         let _ = tx.send((

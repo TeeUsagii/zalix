@@ -239,6 +239,9 @@ pub struct AppStore {
     pub msg_detail: Option<MsgDetailState>,
     /// Các hội thoại đã đóng banner nhắc tin mã hoá đầu cuối trong phiên này (#105).
     pub e2ee_banner_dismissed: HashSet<String>,
+    /// Link mời nhóm chờ mở sau khi đăng nhập xong (#239): nạp từ CLI lúc
+    /// cold-start hoặc nhận qua single-instance khi chưa đăng nhập.
+    pub pending_invite_link: Option<String>,
     pub group_link_preview: Option<GroupLinkPreviewState>,
     pub flash_ts: i64,
     pub shell_settings: ShellSettings,
@@ -255,6 +258,8 @@ pub struct AppStore {
     pub rail_tab: usize,
     pub side_tab: usize,
     pub side_filter_open: bool,
+    /// Popover menu `⋯` ở thanh tab Tin nhắn (#250): "Đánh dấu tất cả đã đọc".
+    pub side_more_open: bool,
     pub compact_layout: bool,
     /// Giao diện một khung kiểu điện thoại khi cửa sổ hẹp (< 900px): danh sách <-> chat + viên nang nổi.
     pub mobile_layout: bool,
@@ -540,6 +545,7 @@ impl AppStore {
             react_detail: None,
             msg_detail: None,
             e2ee_banner_dismissed: HashSet::new(),
+            pending_invite_link: None,
             group_link_preview: None,
             flash_ts: 0,
             shell_settings: settings.clone(),
@@ -551,6 +557,7 @@ impl AppStore {
             rail_tab: 0,
             side_tab: 0,
             side_filter_open: false,
+            side_more_open: false,
             compact_layout: false,
             mobile_layout: false,
             compact_sidebar_open: false,
@@ -1118,6 +1125,8 @@ impl AppStore {
         self.thread_mute_sub = false;
         self.side_ctx = None;
         self.side_filter_open = false;
+        self.side_more_open = false;
+        self.pending_invite_link = None;
         self.collapsed_drawer_open = false;
         self.unread_peek_open = false;
         self.collapsed_peek_bubbles.clear();
@@ -1554,6 +1563,7 @@ impl AppStore {
         self.react_for = None;
         self.react_more_open = false;
         self.side_filter_open = false;
+        self.side_more_open = false;
         self.avatar_menu_open = false;
         self.profile_delete_confirm = None;
     }

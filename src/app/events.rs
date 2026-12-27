@@ -190,6 +190,14 @@ pub fn boot_session(store: Entity<AppStore>, cx: &mut App) {
             if !accepted {
                 return;
             }
+            // Link mời nhóm chờ từ CLI lúc cold-start (#239): mở preview trong
+            // app ngay sau khi phiên đăng nhập được khôi phục.
+            cx.update(|cx| {
+                let pending = store.update(cx, |s, _| s.pending_invite_link.take());
+                if let Some(url) = pending {
+                    crate::app::social_actions::open_link(&store, &url, cx);
+                }
+            });
             let maint_gen = api::current_session_gen();
             // Tầng 1 tức thì (< 10ms) từ SQLite cục bộ.
             chat_actions::hydrate_threads_local_instant_async(store.clone(), cx).await;
@@ -1059,10 +1067,14 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
     let saved_packs = api::saved_packs();
     let sticker_recent = api::recent_stickers();
 
+    // Giữ link mời nhóm chờ (#239) qua `reset_account_session_state` (vốn xoá
+    // pending theo session mới) để mở ngay sau khi đăng nhập QR hoàn tất.
+    let pending_restore = store.read(cx).pending_invite_link.clone();
     store.update(cx, |s, cx| {
         let qr_name = std::mem::take(&mut s.qr_name);
         let qr_avatar = std::mem::take(&mut s.qr_avatar);
         s.reset_account_session_state();
+        s.pending_invite_link = pending_restore;
         s.saved_packs = saved_packs;
         s.sticker_recent = sticker_recent;
         s.account = format!("uid {uid}");
@@ -1123,6 +1135,11 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
         cx.emit(AppEvent::LoggedInChanged(true));
         cx.notify();
     });
+
+    // Mở link mời nhóm chờ ngay khi đăng nhập hoàn tất (#239).
+    if let Some(url) = store.update(cx, |s, _| s.pending_invite_link.take()) {
+        crate::app::social_actions::open_link(store, &url, cx);
+    }
 
     load_emoji(store.clone(), cx);
     load_me(store.clone(), cx);
@@ -2944,6 +2961,31 @@ pub fn handle_system_event(store: &Entity<AppStore>, payload: Value, cx: &mut Ap
             if stop_grp {
                 spawn_bg(async move {
                     let _ = api::group_camera(false).await;
+                });
+            }
+        }
+        "open-link" => {
+            // Link mời nhóm chuyển tiếp qua CLI/single-instance (#239): đã đăng
+            // nhập thì mở preview ngay + hiện cửa sổ chính; chưa đăng nhập thì
+            // cất vào `pending_invite_link` để mở sau khi đăng nhập xong.
+            let url = payload
+                .get("url")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if url.is_empty() {
+                return;
+            }
+            if store.read(cx).logged_in {
+                store.update(cx, |_, cx| {
+                    cx.emit(AppEvent::FocusMainWindow);
+                });
+                crate::app::social_actions::open_link(store, &url, cx);
+            } else {
+                store.update(cx, |s, cx| {
+                    s.pending_invite_link = Some(url);
+                    cx.notify();
                 });
             }
         }

@@ -108,10 +108,40 @@ pub fn windows_sync_names(profile_id: &str) -> (String, String, String, String) 
     }
 }
 
+/// Tìm đối số CLI đầu tiên là link mời nhóm `zalo.me/g/<code>` (#239) và trả về
+/// dạng chuẩn hoá `https://zalo.me/g/<code>`; `None` nếu không có đối số nào khớp.
+pub fn extract_group_invite_cli_arg<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .find_map(|a| crate::api::canonical_group_invite_link(a.as_ref()))
+}
+
+/// Phân tích lệnh IPC `OPEN_LINK <url>` (#239); trả về link đã cắt khoảng trắng
+/// ở hai đầu nếu dòng bắt đầu bằng `OPEN_LINK `, ngược lại `None`.
+pub fn parse_open_link_command(raw: &str) -> Option<String> {
+    let link = raw.trim().strip_prefix("OPEN_LINK ")?.trim();
+    if link.is_empty() {
+        None
+    } else {
+        Some(link.to_string())
+    }
+}
+
 /// Thử chiếm quyền instance duy nhất cho hồ sơ hiện tại (`active_profile_id()`):
 /// - `Some(guard)`: tiến trình này là instance duy nhất của hồ sơ — giữ `guard` sống đến khi thoát.
 /// - `None`: hồ sơ này đã có cửa sổ đang chạy và vừa nhận lệnh `SHOW`; caller nên thoát gọn.
 pub fn acquire_or_activate() -> Option<InstanceGuard> {
+    acquire_or_activate_with_link(None)
+}
+
+/// Như [`acquire_or_activate`], nhưng khi đã có tiến trình chạy cùng hồ sơ và
+/// `link` là `Some` (link mời nhóm trích từ CLI, #239) thì chuyển tiếp link đó
+/// tới tiến trình đang chạy (Unix: lệnh `OPEN_LINK <url>` qua socket; Windows:
+/// tệp `pending-link.txt` + event SHOW) thay vì chỉ kích hoạt cửa sổ.
+pub fn acquire_or_activate_with_link(link: Option<&str>) -> Option<InstanceGuard> {
     let profile_id = active_profile_id();
     if std::env::var("ZALUX_ALLOW_MULTI_INSTANCE").ok().as_deref() == Some("1")
         || crate::selftest::is_headless_self_test()
@@ -133,14 +163,15 @@ pub fn acquire_or_activate() -> Option<InstanceGuard> {
     let guard = {
         #[cfg(unix)]
         {
-            acquire_unix(profile_id)
+            acquire_unix(profile_id, link)
         }
         #[cfg(target_os = "windows")]
         {
-            acquire_windows(profile_id)
+            acquire_windows(profile_id, link)
         }
         #[cfg(not(any(unix, target_os = "windows")))]
         {
+            let _ = link;
             Some(InstanceGuard {})
         }
     }?;
@@ -238,6 +269,15 @@ fn unix_socket_path_for(profile_id: &str) -> std::path::PathBuf {
 #[cfg(unix)]
 fn dispatch_ipc_command(raw: &str) {
     let cmd = raw.trim();
+    if let Some(link) = parse_open_link_command(cmd) {
+        // Chỉ chuyển tiếp link mời nhóm đã chuẩn hoá (phòng thủ: tiến trình gửi
+        // có thể bị giả mạo cục bộ) rồi mới đẩy tới luồng UI (#239).
+        if link.starts_with("https://zalo.me/g/") {
+            super::tray::request_show_main();
+            super::tray::request_open_link(link);
+        }
+        return;
+    }
     if cmd.is_empty() || cmd.eq_ignore_ascii_case("SHOW") {
         super::tray::request_show_main();
     } else if cmd.eq_ignore_ascii_case("QUIT") {
@@ -248,7 +288,7 @@ fn dispatch_ipc_command(raw: &str) {
 }
 
 #[cfg(unix)]
-fn acquire_unix(profile_id: &str) -> Option<InstanceGuard> {
+fn acquire_unix(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard> {
     use std::io::{Read as _, Write as _};
     use std::os::unix::fs::PermissionsExt as _;
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -256,11 +296,19 @@ fn acquire_unix(profile_id: &str) -> Option<InstanceGuard> {
 
     let sock_path = unix_socket_path_for(profile_id);
 
-    // 1) Nếu đã có tiến trình của đúng hồ sơ này đang lắng nghe → gửi lệnh SHOW và thoát gọn.
+    // 1) Nếu đã có tiến trình của đúng hồ sơ này đang lắng nghe → gửi lệnh SHOW
+    //    (hoặc OPEN_LINK kèm link mời nhóm, #239) và thoát gọn.
     if let Ok(mut stream) = UnixStream::connect(&sock_path) {
         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-        let _ = stream.write_all(ProfileIpcCmd::Show.wire_line());
+        let sent = match link {
+            Some(link) => {
+                let line = format!("OPEN_LINK {link}\n");
+                stream.write_all(line.as_bytes()).is_ok()
+            }
+            None => stream.write_all(ProfileIpcCmd::Show.wire_line()).is_ok(),
+        };
         let _ = stream.flush();
+        let _ = sent;
         info!(
             "[single-instance] Đã gửi tín hiệu kích hoạt tới hồ sơ '{profile_id}' đang chạy"
         );
@@ -291,7 +339,8 @@ fn acquire_unix(profile_id: &str) -> Option<InstanceGuard> {
                     continue;
                 };
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
-                let mut buf = [0u8; 64];
+                // 512 byte để chứa trọn dòng `OPEN_LINK <url>` (#239, trước đây 64).
+                let mut buf = [0u8; 512];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let cmd = std::str::from_utf8(&buf[..n]).unwrap_or("");
                 dispatch_ipc_command(cmd);
@@ -304,8 +353,30 @@ fn acquire_unix(profile_id: &str) -> Option<InstanceGuard> {
     })
 }
 
+/// Đường dẫn tệp chuyển tiếp link mời nhóm trên Windows (#239):
+/// `<profile_data_dir>/pending-link.txt` (chỉ chứa URL đã chuẩn hoá, không secret).
 #[cfg(target_os = "windows")]
-fn acquire_windows(profile_id: &str) -> Option<InstanceGuard> {
+fn pending_link_path(profile_id: &str) -> Option<std::path::PathBuf> {
+    let root = zalo_app::root_data_dir().ok()?;
+    Some(zalo_app::profile::profile_data_dir(&root, profile_id).join("pending-link.txt"))
+}
+
+/// Đọc + xoá link chờ trong `pending-link.txt` nếu có và hợp lệ (#239).
+#[cfg(target_os = "windows")]
+fn take_pending_link(profile_id: &str) -> Option<String> {
+    let path = pending_link_path(profile_id)?;
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let link = raw.trim().to_string();
+    if link.starts_with("https://zalo.me/g/") {
+        Some(link)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn acquire_windows(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard> {
     use std::ptr;
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
@@ -338,6 +409,16 @@ fn acquire_windows(profile_id: &str) -> Option<InstanceGuard> {
 
     let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     if already_exists {
+        // Chuyển tiếp link mời nhóm qua tệp chờ trước khi bật event SHOW (#239):
+        // listener phía tiến trình đang chạy sẽ đọc + xoá tệp rồi mở preview.
+        if let Some(link) = link {
+            if let Some(path) = pending_link_path(profile_id) {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&path, link);
+            }
+        }
         let ev = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, show_name.as_ptr()) };
         if !ev.is_null() {
             unsafe {
@@ -359,6 +440,7 @@ fn acquire_windows(profile_id: &str) -> Option<InstanceGuard> {
         let h_show = ev_show as usize;
         let h_quit = ev_quit as usize;
         let h_rel = ev_rel_cam as usize;
+        let profile_id_owned = profile_id.to_string();
         let _ = std::thread::Builder::new()
             .name(format!("zalux-ipc-{profile_id}"))
             .spawn(move || loop {
@@ -366,6 +448,10 @@ fn acquire_windows(profile_id: &str) -> Option<InstanceGuard> {
                 let r = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, INFINITE) };
                 if r == WAIT_OBJECT_0 {
                     super::tray::request_show_main();
+                    // Link mời nhóm chuyển tiếp qua pending-link.txt (#239).
+                    if let Some(link) = take_pending_link(&profile_id_owned) {
+                        super::tray::request_open_link(link);
+                    }
                 } else if r == WAIT_OBJECT_0 + 1 {
                     super::tray::request_quit();
                     break;
@@ -407,5 +493,42 @@ mod tests {
         assert_ne!(q0, q2);
         assert_ne!(r0, r2);
         assert!(m2.ends_with("_profile-2"));
+    }
+
+    #[test]
+    fn extract_group_invite_cli_arg_finds_first_group_link() {
+        assert_eq!(
+            extract_group_invite_cli_arg([
+                "zalux-r",
+                "--autostart",
+                "https://zalo.me/g/abc123",
+                "https://example.com/other",
+            ]),
+            Some("https://zalo.me/g/abc123".into())
+        );
+        assert_eq!(
+            extract_group_invite_cli_arg(["zalux-r", "zalo.me/g/raw9?from=chat"]),
+            Some("https://zalo.me/g/raw9".into())
+        );
+        assert_eq!(
+            extract_group_invite_cli_arg(["zalux-r", "--minimized", "https://example.com/x"]),
+            None
+        );
+        assert_eq!(extract_group_invite_cli_arg(Vec::<String>::new()), None);
+    }
+
+    #[test]
+    fn parse_open_link_command_only_accepts_open_link_lines() {
+        assert_eq!(
+            parse_open_link_command("OPEN_LINK https://zalo.me/g/abc123\n"),
+            Some("https://zalo.me/g/abc123".into())
+        );
+        assert_eq!(
+            parse_open_link_command("  OPEN_LINK https://zalo.me/g/abc123  "),
+            Some("https://zalo.me/g/abc123".into())
+        );
+        assert_eq!(parse_open_link_command("SHOW"), None);
+        assert_eq!(parse_open_link_command("OPEN_LINK "), None);
+        assert_eq!(parse_open_link_command(""), None);
     }
 }

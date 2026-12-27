@@ -844,9 +844,20 @@ fn main() {
     // Đánh dấu mốc boot cho startup grace gate của tray/SNI menu echo.
     system::note_boot();
 
+    // Cờ khởi động (#238): `--autostart` khi tự khởi động cùng hệ thống,
+    // `--minimized` khi người dùng tường minh yêu cầu mở thu nhỏ xuống khay.
+    let launched_via_autostart = std::env::args().any(|a| a == system::window_state::AUTOSTART_ARG);
+    let explicit_minimized = std::env::args().any(|a| a == system::window_state::MINIMIZED_ARG);
+    // Link mời nhóm truyền qua CLI (#239, không đăng ký handler `zalo://` cấp OS):
+    // instance đang chạy sẽ nhận qua single-instance; cold-start nạp vào store.
+    let pending_invite_link =
+        system::single_instance::extract_group_invite_cli_arg(std::env::args());
+
     // Chống mở trùng nhiều instance (Linux / Windows / macOS):
     // nếu đã có Zalux đang chạy, kích hoạt cửa sổ cũ nổi lên rồi thoát gọn tiến trình mới.
-    let Some(_instance_guard) = system::single_instance::acquire_or_activate() else {
+    let Some(_instance_guard) =
+        system::single_instance::acquire_or_activate_with_link(pending_invite_link.as_deref())
+    else {
         return;
     };
 
@@ -918,6 +929,14 @@ fn main() {
         });
 
         let store = cx.new(|_| app::AppStore::new());
+        // Cold-start kèm link mời nhóm từ CLI (#239): cất vào pending để mở
+        // preview ngay sau khi đăng nhập/phục hồi phiên xong.
+        if pending_invite_link.is_some() {
+            store.update(cx, |s, cx| {
+                s.pending_invite_link = pending_invite_link.clone();
+                cx.notify();
+            });
+        }
         #[cfg(target_os = "macos")]
         {
             *reopen_store.borrow_mut() = Some(store.clone());
@@ -1565,8 +1584,12 @@ fn main() {
             .detach();
         }
 
-        let start_minimized = store.read(cx).shell_settings.start_minimized
+        let start_minimized_setting = store.read(cx).shell_settings.start_minimized
             && !selftest::is_headless_self_test();
+        // Chỉ ẩn xuống khay khi tự khởi động cùng hệ thống (`--autostart`) hoặc
+        // có cờ tường minh `--minimized`; mở thủ công luôn hiện cửa sổ đầy đủ (#238).
+        let start_minimized = explicit_minimized
+            || (start_minimized_setting && launched_via_autostart);
         if start_minimized && boot_win.has_saved_session {
             system::SystemManager::set_window_focused(false);
             hidden_by_tray.set(true);
@@ -1580,10 +1603,12 @@ fn main() {
                         .timer(std::time::Duration::from_millis(50))
                         .await;
                 }
-                let stay_hidden = system::should_start_hidden(
-                    start_minimized,
+                let stay_hidden = system::should_start_hidden_for_launch(
+                    start_minimized_setting,
                     boot_win.has_saved_session,
                     system::SystemManager::tray_available(),
+                    launched_via_autostart,
+                    explicit_minimized,
                 );
                 if hidden_by_tray.get() && !stay_hidden {
                     store.update(cx, |_, cx| cx.emit(app::AppEvent::FocusMainWindow));

@@ -1772,8 +1772,8 @@ pub fn update_group_settings_now(
 /// Mở URL từ bong bóng chat: link mời nhóm `zalo.me/g/...` hiện xem trước trong app (#122),
 /// mọi link khác mở bằng trình duyệt như trước.
 pub fn open_link(store: &Entity<AppStore>, url: &str, cx: &mut App) {
-    if api::group_invite_link_code(url).is_some() {
-        open_group_link_preview(store.clone(), url.to_string(), cx);
+    if let Some(canonical) = api::canonical_group_invite_link(url) {
+        open_group_link_preview(store.clone(), canonical, cx);
     } else {
         crate::app::open_external(url);
     }

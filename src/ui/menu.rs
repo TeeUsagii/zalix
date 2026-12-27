@@ -581,7 +581,7 @@ fn run_msg_action(
                         cx,
                     );
                 } else {
-                    crate::app::open_external(&mm.url);
+                    crate::app::social_actions::open_link(store, &mm.url, cx);
                 }
             }
         }
@@ -2304,7 +2304,7 @@ pub fn render_side_context_menu(
                                 cx,
                             );
                         } else if !url_open.is_empty() {
-                            crate::app::open_external(&url_open);
+                            crate::app::social_actions::open_link(&st_open, &url_open, cx);
                         }
                     },
                 ));

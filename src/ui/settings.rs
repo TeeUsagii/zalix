@@ -6412,8 +6412,8 @@ impl SettingsModalView {
                 ),
                 t(
                     lang,
-                    "Khi đã đăng nhập, bấm biểu tượng trên khay để mở cửa sổ chat",
-                    "When signed in, click the tray icon to open the chat window",
+                    "Chỉ ẩn xuống khay khi tự khởi động cùng hệ thống; mở thủ công sẽ hiện cửa sổ",
+                    "Only hide to tray on system autostart; manual launch opens the window",
                 ),
                 cfg.start_minimized,
                 !SystemManager::tray_available() && !cfg.start_minimized,
@@ -6635,8 +6635,8 @@ impl SettingsModalView {
                     ),
                     t(
                         lang,
-                        "Khi đã đăng nhập, bấm biểu tượng trên khay để mở cửa sổ chat",
-                        "When signed in, click the tray icon to open the chat window",
+                        "Chỉ ẩn xuống khay khi tự khởi động cùng hệ thống; mở thủ công sẽ hiện cửa sổ",
+                        "Only hide to tray on system autostart; manual launch opens the window",
                     ),
                     cfg.start_minimized,
                     !SystemManager::tray_available() && !cfg.start_minimized,

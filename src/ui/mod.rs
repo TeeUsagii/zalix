@@ -804,6 +804,7 @@ impl RootShell {
         self.store.update(cx, |s, cx| {
             s.collapsed_drawer_open = false;
             s.side_filter_open = false;
+            s.side_more_open = false;
             cx.notify();
         });
         self.start_floating_slide(false, cx);
@@ -815,7 +816,7 @@ impl RootShell {
     /// trong lúc gõ/đọc kết quả → input bị tháo khỏi cây, mất focus).
     fn has_sidebar_blocking_popover(&self, cx: &App) -> bool {
         let s = self.store.read(cx);
-        s.side_filter_open
+        s.side_filter_open || s.side_more_open
             || s.search_open
             || s.thread_menu.is_some()
             || s.side_ctx.is_some()
@@ -972,6 +973,7 @@ impl RootShell {
                     || s.thread_menu.is_some()
                     || s.side_ctx.is_some()
                     || s.side_filter_open
+                    || s.side_more_open
                     || s.react_for.is_some()
                     || s.chat_menu
                     || s.avatar_menu_open
@@ -2680,6 +2682,11 @@ impl Render for RootShell {
                     cx,
                 ) {
                     root = root.child(ov);
+                }
+                // Popover menu `⋯` (#250) ngay cạnh dropdown Phân loại, deferred(65)
+                // giống các popover/menu gốc khác (nổi trên modal thường).
+                if let Some(m) = sidebar::render_side_more_popover(&self.store, cx) {
+                    root = root.child(gpui::deferred(m).with_priority(65));
                 }
             }
         }

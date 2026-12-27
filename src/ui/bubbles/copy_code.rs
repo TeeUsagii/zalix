@@ -190,7 +190,7 @@ impl Codes {
             } else if let Some(member) = mentions.as_ref().and_then(|m| m.get(href)) {
                 social_actions::open_person_card(store.clone(), member.clone(), cx);
             } else if href.starts_with("http://") || href.starts_with("https://") {
-                crate::app::open_external(href);
+                crate::app::social_actions::open_link(&store, href, cx);
             }
         })
     }
