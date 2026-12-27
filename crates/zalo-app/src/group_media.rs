@@ -246,7 +246,7 @@ impl GroupMediaRunner {
             .map_err(|e| format!("group SRTP inbound key: {e}"))?;
 
         let (mic_dev, speaker_dev) = preferred_audio(cfg.data_dir.as_deref());
-        let mic_lease_val = match crate::media_lock::acquire_for_current_profile(
+        let mut mic_lease_val = match crate::media_lock::acquire_for_current_profile(
             crate::media_lock::MediaDeviceKind::Microphone,
             &mic_dev,
             false,
@@ -265,6 +265,25 @@ impl GroupMediaRunner {
         let mut audio = match GroupAudioEngine::start(cfg.own_short, &mic_dev, &speaker_dev) {
             Ok(a) => a,
             Err(_) if mic_dev != "default" || speaker_dev != "default" => {
+                // Fallback `"default"`: thả lease thiết bị cũ, acquire lease cho
+                // `"default"` (bận thì phát DeviceBusy thay vì nuốt lỗi).
+                drop(mic_lease_val.take());
+                mic_lease_val = match crate::media_lock::acquire_for_current_profile(
+                    crate::media_lock::MediaDeviceKind::Microphone,
+                    "default",
+                    false,
+                ) {
+                    Ok(lease) => lease,
+                    Err(busy) => {
+                        let _ = event_tx.send(MediaEvent::DeviceBusy {
+                            kind: "microphone".to_string(),
+                            device: "default".to_string(),
+                            holder_profile_id: busy.holder_profile_id().to_string(),
+                            holder_name: busy.holder_name().to_string(),
+                        });
+                        None
+                    }
+                };
                 GroupAudioEngine::start(cfg.own_short, "default", "default")
                     .map_err(|e| format!("group audio engine: {e}"))?
             }
@@ -948,24 +967,41 @@ impl GroupMediaRunner {
     }
 
     pub fn set_audio_device(&self, kind: &str, id: &str) {
-        if kind == "mic" {
-            if let Ok(mut lease_g) = self.mic_lease.lock() {
-                *lease_g = None;
-                if let Ok(next) = crate::media_lock::acquire_for_current_profile(
-                    crate::media_lock::MediaDeviceKind::Microphone,
-                    id,
-                    false,
-                ) {
-                    *lease_g = next;
-                }
-            }
-        }
+        // Chuyển thiết bị audio TRƯỚC; chỉ đổi lease sau khi chuyển xong và
+        // TUYỆT ĐỐI không giữ `mic_lease.lock()` qua `acquire_for_current_profile`
+        // (acquire có thể chạy `pactl` để giải tên thiết bị mặc định).
         if let Ok(guard) = self.audio.lock() {
             if let Some(audio) = guard.as_ref() {
                 match kind {
                     "mic" => audio.set_input_device(id),
                     "speaker" => audio.set_output_device(id),
                     _ => {}
+                }
+            }
+        }
+        if kind == "mic" {
+            // Thả lease cũ TRƯỚC khi acquire (nhưng KHÔNG giữ `mic_lease.lock()` qua
+            // `acquire_for_current_profile`) để chọn lại cùng mic / đổi giữa `"default"`
+            // và tên thực không tự `WouldBlock` chính mình.
+            let old_lease = self.mic_lease.lock().ok().and_then(|mut g| g.take());
+            drop(old_lease);
+            match crate::media_lock::acquire_for_current_profile(
+                crate::media_lock::MediaDeviceKind::Microphone,
+                id,
+                false,
+            ) {
+                Ok(next) => {
+                    if let Ok(mut lease_g) = self.mic_lease.lock() {
+                        *lease_g = next;
+                    }
+                }
+                Err(busy) => {
+                    let _ = self.event_tx.send(MediaEvent::DeviceBusy {
+                        kind: "microphone".to_string(),
+                        device: id.to_string(),
+                        holder_profile_id: busy.holder_profile_id().to_string(),
+                        holder_name: busy.holder_name().to_string(),
+                    });
                 }
             }
         }

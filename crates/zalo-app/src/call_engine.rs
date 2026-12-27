@@ -739,6 +739,42 @@ async fn send_call_conf(
     .await;
 }
 
+/// Callback rollback khi mở camera 1-1 thất bại/bận (chạy trên luồng capture):
+/// kiểm tra đúng thế hệ capture (`cam_gen == expected_gen`) rồi tắt `cam_on_flag`,
+/// đánh thức vòng `select!` ngay lập tức qua `Notify` để rollback `cam_on` + gửi
+/// `send_call_conf(..., false)` và phát trạng thái thật về UI.
+#[allow(clippy::too_many_arguments)]
+fn cam_capture_failed_rollback(
+    cam_on_flag: Arc<AtomicBool>,
+    cam_gen: Arc<AtomicU64>,
+    expected_gen: u64,
+    rollback_pending: Arc<AtomicBool>,
+    rollback_notify: Arc<tokio::sync::Notify>,
+    relay: Arc<RelayClient>,
+    core: Arc<AppCore>,
+    call_id: u64,
+    peer: String,
+) -> Option<Box<dyn FnOnce() + Send + 'static>> {
+    Some(Box::new(move || {
+        if cam_gen.load(Ordering::Acquire) != expected_gen {
+            return;
+        }
+        cam_on_flag.store(false, Ordering::Relaxed);
+        rollback_pending.store(true, Ordering::Release);
+        rollback_notify.notify_one();
+        let _ = relay.send_req_forward_camera(false, 0);
+        emit(
+            &core,
+            json!({
+                "state": "connected",
+                "call_id": call_id,
+                "peer_uid": peer,
+                "cam_on": false,
+            }),
+        );
+    }))
+}
+
 /// Phát `12056 /api/voicecall/requestaudio2video` để chuyển nhanh từ cuộc gọi thoại sang video giữa chừng.
 async fn send_request_audio2video(
     core: &AppCore,
@@ -2833,6 +2869,36 @@ async fn media_loop(
                 &core,
                 format!("audio fallback default (mic={mic_dev} spk={spk_dev} err={e})"),
             );
+            // Fallback sang thiết bị mặc định: thả lease của thiết bị cũ và
+            // acquire lease mới cho `"default"` (bận thì báo UI, không nuốt lỗi).
+            _mic_lease = None;
+            match crate::media_lock::acquire_for_current_profile(
+                crate::media_lock::MediaDeviceKind::Microphone,
+                "default",
+                false,
+            ) {
+                Ok(lease) => _mic_lease = lease,
+                Err(busy) => {
+                    log(
+                        &core,
+                        format!(
+                            "mic default đang được dùng ở hồ sơ '{}' (fallback audio)",
+                            busy.holder_name()
+                        ),
+                    );
+                    core.emit(
+                        "media-device-busy",
+                        json!({
+                            "kind": "microphone",
+                            "device": "default",
+                            "holder_profile_id": busy.holder_profile_id(),
+                            "holder_name": busy.holder_name(),
+                            "call_id": call_id,
+                            "is_group": false,
+                        }),
+                    );
+                }
+            }
             AudioEngine::start("default", "default")?
         }
         Err(e) => return Err(e.into()),
@@ -2849,6 +2915,10 @@ async fn media_loop(
     let peer_video_expected = Arc::new(AtomicBool::new(video));
     let reset_video_asm = Arc::new(AtomicBool::new(false));
     let cam_on_flag = Arc::new(AtomicBool::new(video && !cam_start_off));
+    // Thế hệ capture camera + cờ/Notify rollback tức thì (<1ms) khi mở camera lỗi/bận.
+    let cam_gen = Arc::new(AtomicU64::new(0));
+    let cam_rollback_pending = Arc::new(AtomicBool::new(false));
+    let cam_rollback_notify = Arc::new(tokio::sync::Notify::new());
     // Vòng lặp bảo trì kết nối ZRTC + báo cáo RTCP định kỳ (mỗi nhịp 100ms):
     // - ticks >= 2 (1 lần): `send_req_forward_camera(cam_on, 0)` (không tự tắt cam khi video call!)
     // - ticks % 2 == 0 (200ms): `send_twcc()` — phản hồi GCC dày và đều để đối phương không khoá video
@@ -2968,12 +3038,25 @@ async fn media_loop(
         }
         if cam_on {
             let cs = Arc::new(AtomicBool::new(false));
+            let gen = cam_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+            cam_rollback_pending.store(false, Ordering::Release);
             call_video::start_capture_with_preview(
                 core.clone(),
                 call_id,
                 transport.clone(),
                 cs.clone(),
                 20,
+                cam_capture_failed_rollback(
+                    cam_on_flag.clone(),
+                    cam_gen.clone(),
+                    gen,
+                    cam_rollback_pending.clone(),
+                    cam_rollback_notify.clone(),
+                    relay.clone(),
+                    core.clone(),
+                    call_id,
+                    peer.clone(),
+                ),
             );
             cam_stop = Some(cs);
             // Điện thoại chỉ mở ô video khi nhận 12006 conf `isOnCam=1` ngay khi
@@ -3104,9 +3187,38 @@ async fn media_loop(
     let mut silent_secs = 0u32;
     loop {
         tokio::select! {
+            _ = cam_rollback_notify.notified() => {
+                if cam_rollback_pending.swap(false, Ordering::AcqRel) && cam_on {
+                    cam_on = false;
+                    if let Some(cs) = cam_stop.take() {
+                        cs.store(true, Ordering::Relaxed);
+                    }
+                    cam_on_flag.store(false, Ordering::Relaxed);
+                    let _ = relay.send_req_forward_camera(false, 0);
+                    send_call_conf(&sig, &ctx, &snap, &peer, call_id, is_muted, false).await;
+                    emit(&core, json!({
+                        "state": "connected",
+                        "call_id": call_id,
+                        "peer_uid": peer,
+                        "muted": is_muted,
+                        "cam_on": false,
+                        "sharing_screen": sharing_screen,
+                        "speaker_off": speaker_off,
+                    }));
+                }
+            }
             _ = tick.tick() => {
                 if peer_ended.load(Ordering::Relaxed) {
                     break;
+                }
+                if cam_rollback_pending.swap(false, Ordering::AcqRel) && cam_on {
+                    cam_on = false;
+                    if let Some(cs) = cam_stop.take() {
+                        cs.store(true, Ordering::Relaxed);
+                    }
+                    cam_on_flag.store(false, Ordering::Relaxed);
+                    let _ = relay.send_req_forward_camera(false, 0);
+                    send_call_conf(&sig, &ctx, &snap, &peer, call_id, is_muted, false).await;
                 }
                 // Watchdog: nếu mất tín hiệu liên tục 12s (sau khi đã nhận) hoặc 16s từ đầu vẫn 0 gói → tự ngắt.
                 let cur_rx = relay.peer_rx_packets() + recvd.load(Ordering::Relaxed);
@@ -3196,6 +3308,12 @@ async fn media_loop(
                         }));
                     }
                     Some(Cmd::Camera(on)) => {
+                        if cam_rollback_pending.swap(false, Ordering::AcqRel) && cam_on {
+                            cam_on = false;
+                            if let Some(cs) = cam_stop.take() {
+                                cs.store(true, Ordering::Relaxed);
+                            }
+                        }
                         if sharing_screen {
                             if let Some(ss) = screen_stop.take() {
                                 ss.store(true, Ordering::Relaxed);
@@ -3211,16 +3329,31 @@ async fn media_loop(
                         let upgrading_from_voice = on && !video_active.load(Ordering::Relaxed);
                         if on && !cam_on {
                             let cs = Arc::new(AtomicBool::new(false));
+                            let gen = cam_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+                            cam_rollback_pending.store(false, Ordering::Release);
                             call_video::start_capture_with_preview(
                                 core.clone(),
                                 call_id,
                                 transport.clone(),
                                 cs.clone(),
                                 20,
+                                cam_capture_failed_rollback(
+                                    cam_on_flag.clone(),
+                                    cam_gen.clone(),
+                                    gen,
+                                    cam_rollback_pending.clone(),
+                                    cam_rollback_notify.clone(),
+                                    relay.clone(),
+                                    core.clone(),
+                                    call_id,
+                                    peer.clone(),
+                                ),
                             );
                             cam_stop = Some(cs);
                             cam_on = true;
                         } else if !on && cam_on {
+                            cam_gen.fetch_add(1, Ordering::AcqRel);
+                            cam_rollback_pending.store(false, Ordering::Release);
                             if let Some(cs) = cam_stop.take() {
                                 cs.store(true, Ordering::Relaxed);
                             }
@@ -3305,12 +3438,25 @@ async fn media_loop(
                             if cam_before_screen {
                                 cam_before_screen = false;
                                 let cs = Arc::new(AtomicBool::new(false));
+                                let gen = cam_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+                                cam_rollback_pending.store(false, Ordering::Release);
                                 call_video::start_capture_with_preview(
                                     core.clone(),
                                     call_id,
                                     transport.clone(),
                                     cs.clone(),
                                     20,
+                                    cam_capture_failed_rollback(
+                                        cam_on_flag.clone(),
+                                        cam_gen.clone(),
+                                        gen,
+                                        cam_rollback_pending.clone(),
+                                        cam_rollback_notify.clone(),
+                                        relay.clone(),
+                                        core.clone(),
+                                        call_id,
+                                        peer.clone(),
+                                    ),
                                 );
                                 cam_stop = Some(cs);
                                 cam_on = true;
@@ -3334,15 +3480,30 @@ async fn media_loop(
                     }
                     Some(Cmd::SetDevice { input, output }) => {
                         if let Some(inp) = input {
+                            // Chuyển thiết bị audio trước rồi mới đổi lease (lease cũ
+                            // chỉ thả khi đã chuyển xong; acquire có thể chạy pactl).
+                            audio.set_input_device(&inp);
                             _mic_lease = None;
-                            if let Ok(lease) = crate::media_lock::acquire_for_current_profile(
+                            match crate::media_lock::acquire_for_current_profile(
                                 crate::media_lock::MediaDeviceKind::Microphone,
                                 &inp,
                                 false,
                             ) {
-                                _mic_lease = lease;
+                                Ok(lease) => _mic_lease = lease,
+                                Err(busy) => {
+                                    core.emit(
+                                        "media-device-busy",
+                                        json!({
+                                            "kind": "microphone",
+                                            "device": inp,
+                                            "holder_profile_id": busy.holder_profile_id(),
+                                            "holder_name": busy.holder_name(),
+                                            "call_id": call_id,
+                                            "is_group": false,
+                                        }),
+                                    );
+                                }
                             }
-                            audio.set_input_device(&inp);
                         }
                         if let Some(outp) = output {
                             audio.set_output_device(&outp);

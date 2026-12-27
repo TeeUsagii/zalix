@@ -902,12 +902,22 @@ fn run_ring_loop(gen: u64, play: impl Fn() -> Option<std::process::Child>) {
 
 /// Dừng đổ chuông cuộc gọi đến ngay lập tức.
 pub fn stop_ringtone_loop() {
-    let mut ring = ring_state();
-    ring.gen += 1;
-    ring.kind = None;
-    if let Some(mut c) = ring.child.take() {
+    // Lấy `child` ra khỏi state rồi THẢ `RING` mutex ngay: `kill`/`wait` (reap)
+    // diễn ra sau đó trên thread phụ nhẹ, không giữ khoá qua `c.wait()` và không
+    // chặn luồng UI GPUI khi tiến trình âm thanh chưa kịp thoát.
+    let child = {
+        let mut ring = ring_state();
+        ring.gen = ring.gen.wrapping_add(1);
+        ring.kind = None;
+        ring.child.take()
+    };
+    if let Some(mut c) = child {
         let _ = c.kill();
-        let _ = c.wait();
+        let _ = std::thread::Builder::new()
+            .name("zalux-ringtone-reap".into())
+            .spawn(move || {
+                let _ = c.wait();
+            });
     }
 }
 

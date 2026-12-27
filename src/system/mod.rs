@@ -32,6 +32,11 @@ static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 
 pub fn mark_quitting() {
     QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Giải phóng live-marker + báo Tray Host sống sót cập nhật tổng unread/menu
+    // ngay lập tức (kể cả khi thoát qua `std::process::exit(0)`): đều nhanh,
+    // non-blocking.
+    zalo_app::profile::release_live_marker();
+    tray::notify_shared_state_changed();
     tray::wake_for_quit();
 }
 
@@ -128,6 +133,45 @@ pub fn ensure_bundled_emoji_assets_in(dir: &std::path::Path) {
     }
 }
 
+/// Coalescer tuần tự không giữ OS thread thường trực (MED-02 + giữ idle thread thấp):
+/// lưu giá trị unread mới nhất vào atomic và chỉ mượn 1 tác vụ `spawn_bg` ->
+/// `spawn_blocking` trong lúc đang có thay đổi.
+fn enqueue_unread_status_write(clamped: i64) {
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    static PENDING_UNREAD: AtomicI64 = AtomicI64::new(-1);
+    static WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    PENDING_UNREAD.store(clamped, Ordering::Release);
+    if WORKER_ACTIVE
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    crate::app::spawn_bg(async {
+        let _ = tokio::task::spawn_blocking(|| loop {
+            loop {
+                let next = PENDING_UNREAD.swap(-1, Ordering::AcqRel);
+                if next < 0 {
+                    break;
+                }
+                profiles::sync_local_unread_status(next);
+            }
+            WORKER_ACTIVE.store(false, Ordering::Release);
+            if PENDING_UNREAD.load(Ordering::Acquire) < 0 {
+                break;
+            }
+            if WORKER_ACTIVE
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                break;
+            }
+        })
+        .await;
+    });
+}
+
 /// Bộ quản lý tích hợp desktop shell thuần Rust.
 pub struct SystemManager;
 
@@ -146,12 +190,8 @@ impl SystemManager {
     pub fn set_unread(total: i64) {
         tray::set_unread(total);
         let clamped = total.max(0);
-        crate::app::spawn_bg(async move {
-            let _ = tokio::task::spawn_blocking(move || {
-                profiles::sync_local_unread_status(clamped);
-            })
-            .await;
-        });
+        // Coalescing tuần tự không giữ OS thread thường trực (MED-02).
+        enqueue_unread_status_write(clamped);
         dock_badge::ensure_publisher();
         dock_badge::notify_unread_changed();
     }

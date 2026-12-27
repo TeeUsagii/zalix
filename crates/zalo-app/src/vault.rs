@@ -33,7 +33,7 @@ const ARGON2_PREFIX: &str = "argon2id$";
 /// - Hồ sơ phụ dùng `"me.zalo.lite.unofficial.profile.<id>"`.
 pub fn keyring_service_for_profile(profile_id: &str) -> String {
     let clean = profile_id.trim();
-    if clean.is_empty() || clean == crate::profile::DEFAULT_PROFILE_ID {
+    if clean.is_empty() || clean.eq_ignore_ascii_case(crate::profile::DEFAULT_PROFILE_ID) {
         KEYRING_SERVICE_BASE.to_string()
     } else {
         format!("{KEYRING_SERVICE_BASE}.profile.{clean}")
@@ -43,7 +43,7 @@ pub fn keyring_service_for_profile(profile_id: &str) -> String {
 /// Tên khoá `master_key` trong OS Keyring tách riêng theo từng hồ sơ.
 pub fn master_key_user_for_profile(profile_id: &str) -> String {
     let clean = profile_id.trim();
-    if clean.is_empty() || clean == crate::profile::DEFAULT_PROFILE_ID {
+    if clean.is_empty() || clean.eq_ignore_ascii_case(crate::profile::DEFAULT_PROFILE_ID) {
         MASTER_KEY_USER_BASE.to_string()
     } else {
         format!("{MASTER_KEY_USER_BASE}.{clean}")
@@ -53,7 +53,7 @@ pub fn master_key_user_for_profile(profile_id: &str) -> String {
 /// Xoá `master_key` trong OS Keyring của một hồ sơ phụ khi người dùng xoá hồ sơ đó.
 pub fn delete_profile_master_key(profile_id: &str) {
     let clean = profile_id.trim();
-    if clean.is_empty() || clean == crate::profile::DEFAULT_PROFILE_ID {
+    if clean.is_empty() || clean.eq_ignore_ascii_case(crate::profile::DEFAULT_PROFILE_ID) {
         return;
     }
     #[cfg(not(test))]
@@ -588,6 +588,11 @@ mod tests {
     fn keyring_namespace_is_isolated_per_profile_and_preserves_default() {
         assert_eq!(keyring_service_for_profile("default"), "me.zalo.lite.unofficial");
         assert_eq!(master_key_user_for_profile("default"), "master_key_v1");
+        // Không phân biệt hoa thường với hồ sơ mặc định (Wave B1 LOW-04).
+        assert_eq!(keyring_service_for_profile("DEFAULT"), "me.zalo.lite.unofficial");
+        assert_eq!(keyring_service_for_profile("Default"), "me.zalo.lite.unofficial");
+        assert_eq!(master_key_user_for_profile("DEFAULT"), "master_key_v1");
+        assert_eq!(master_key_user_for_profile("DeFaUlT"), "master_key_v1");
 
         assert_eq!(
             keyring_service_for_profile("profile-2"),

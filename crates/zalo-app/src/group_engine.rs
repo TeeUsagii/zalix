@@ -156,6 +156,61 @@ fn emit(core: &AppCore) {
     }
 }
 
+/// Callback rollback khi mở camera nhóm thất bại/bận: bắt sẵn `tokio::runtime::Handle`
+/// từ caller (vì callback chạy trên `std::thread::spawn` capture ngoài Tokio), chỉ rollback
+/// nếu `cid` và `cam_stop` vẫn khớp phiên hiện tại, tắt `cam_on`/`cam_capture_started`,
+/// phát lại state + broadcast media state mới.
+fn group_cam_capture_failed_rollback(
+    core: Arc<AppCore>,
+    cid: String,
+    expected_cam_stop: Arc<AtomicBool>,
+) -> Option<Box<dyn FnOnce() + Send + 'static>> {
+    let rt = tokio::runtime::Handle::try_current().ok();
+    Some(Box::new(move || {
+        let mut matched = false;
+        if let Ok(mut st) = core.group.lock() {
+            let cur = st
+                .call
+                .as_ref()
+                .map(|c| c.ring.call_id.clone())
+                .or_else(|| st.ring.as_ref().map(|r| r.call_id.clone()));
+            let same_capture = st
+                .cam_stop
+                .as_ref()
+                .is_some_and(|cur_stop| Arc::ptr_eq(cur_stop, &expected_cam_stop));
+            if cur.as_deref() == Some(cid.as_str()) && same_capture {
+                matched = true;
+                st.cam_on = false;
+                st.cam_capture_started = false;
+                if let Some(old) = st.cam_stop.take() {
+                    old.store(true, Ordering::Relaxed);
+                }
+                if let Some(media) = st.media.as_ref() {
+                    media.set_camera_on(false);
+                }
+                let cs = if st.media.is_some() {
+                    ACTIVE_MEDIA_CALL_STATE
+                } else {
+                    IN_ROOM_CALL_STATE
+                };
+                let muted = st.muted;
+                if let Some(gc) = st.call.as_mut() {
+                    gc.set_self_media_state(muted, false, cs);
+                }
+            }
+        }
+        if matched {
+            emit(&core);
+            if let Some(handle) = rt {
+                let core2 = core.clone();
+                handle.spawn(async move {
+                    broadcast_media(&core2).await;
+                });
+            }
+        }
+    }))
+}
+
 fn emit_ended(core: &AppCore, call_id: &str, conv_id: &str) {
     core.emit(
         "group-call-ended",
@@ -936,6 +991,8 @@ pub async fn start(
     // Mở camera preview `grp-local` ngay lập tức ở pha `calling` (khớp ZWC `openMedia` & gọi 1-1),
     // sau khi SFU `GroupMediaRunner` sẵn sàng sẽ nối thẳng `video_sink` mà không mở lại V4L2.
     if let Some((cid, sink, call_stop, cam_stop)) = early_preview {
+        let rollback =
+            group_cam_capture_failed_rollback(core.clone(), cid.clone(), cam_stop.clone());
         call_video::start_capture_to_with_preview(
             core.clone(),
             cid,
@@ -943,6 +1000,7 @@ pub async fn start(
             call_stop,
             cam_stop,
             20,
+            rollback,
         );
     }
     glog(
@@ -1303,6 +1361,7 @@ fn start_media(core: Arc<AppCore>, ring: GroupRing, gen: u64) {
     };
     cfg.data_dir = Some(core.data_dir.clone());
     let call_id = ring.call_id.clone();
+    let call_id_events = call_id.clone();
     let video_enabled = ring.video;
     let (video_tx, mut video_rx) = mpsc::channel::<GroupVideoFrame>(16);
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<MediaEvent>();
@@ -1444,7 +1503,20 @@ fn start_media(core: Arc<AppCore>, ring: GroupRing, gen: u64) {
                 }
             });
             if let Some((sink, call_stop, cam_stop)) = spawn_cap {
-                call_video::start_capture_to_with_preview(core2, call_id, sink, call_stop, cam_stop, 20);
+                let rollback = group_cam_capture_failed_rollback(
+                    core2.clone(),
+                    call_id.clone(),
+                    cam_stop.clone(),
+                );
+                call_video::start_capture_to_with_preview(
+                    core2,
+                    call_id,
+                    sink,
+                    call_stop,
+                    cam_stop,
+                    20,
+                    rollback,
+                );
             }
         }
         Err(e) => {
@@ -1483,6 +1555,7 @@ fn start_media(core: Arc<AppCore>, ring: GroupRing, gen: u64) {
                         "device": device,
                         "holder_profile_id": holder_profile_id,
                         "holder_name": holder_name,
+                        "call_id": call_id_events.clone(),
                         "is_group": true,
                     }),
                 ),
@@ -1820,7 +1893,17 @@ pub async fn set_camera(core: &Arc<AppCore>, on: bool) -> Result<Value, String> 
     }
     let _ = ss_off_payload;
     if let Some((cid, sink, call_stop, cam_stop)) = spawn_cap {
-        call_video::start_capture_to_with_preview(core.clone(), cid, sink, call_stop, cam_stop, 20);
+        let rollback =
+            group_cam_capture_failed_rollback(core.clone(), cid.clone(), cam_stop.clone());
+        call_video::start_capture_to_with_preview(
+            core.clone(),
+            cid,
+            sink,
+            call_stop,
+            cam_stop,
+            20,
+            rollback,
+        );
     }
     emit(core);
     broadcast_media(core).await;

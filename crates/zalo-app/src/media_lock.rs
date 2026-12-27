@@ -51,6 +51,11 @@ pub struct MediaDeviceBusy {
     pub kind: MediaDeviceKind,
     pub device: String,
     pub holder: Option<Box<MediaDeviceHolder>>,
+    /// `true` khi lỗi KHÔNG phải `WouldBlock` (thiết bị bận thật) mà là lỗi I/O
+    /// hệ thống tệp (chỉ đọc / không hỗ trợ flock / mở file khoá thất bại).
+    /// `acquire_for_current_profile` fail-open (`Ok(None)`) cho nhánh này để
+    /// không chặn cuộc gọi trên FS chỉ đọc, đúng như comment gốc của module.
+    pub io_blocked: bool,
 }
 
 impl MediaDeviceBusy {
@@ -232,19 +237,33 @@ fn lock_and_meta_paths(root: &Path, kind: MediaDeviceKind, device: &str) -> (Pat
 fn write_meta_atomic(path: &Path, holder: &MediaDeviceHolder) {
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), holder.token));
     if let Ok(raw) = serde_json::to_vec(holder) {
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&tmp)
+        let mut opts = OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
         {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        if let Ok(mut f) = opts.open(&tmp) {
             if f.write_all(&raw).is_ok() {
                 drop(f);
-                if fs::rename(&tmp, path).is_err() {
-                    let _ = fs::remove_file(path);
-                    let _ = fs::rename(&tmp, path);
+                // Retry `rename` 3 lần (sleep ngắn 15ms) thay vì xoá file đích trước:
+                // tuyệt đối không mất meta nếu lần rename thứ hai cũng lỗi tạm thời.
+                let mut renamed = false;
+                for attempt in 0..3 {
+                    if fs::rename(&tmp, path).is_ok() {
+                        renamed = true;
+                        break;
+                    }
+                    if attempt < 2 {
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
                 }
-                crate::vault::set_file_mode_0600(path);
+                if renamed {
+                    crate::vault::set_file_mode_0600(path);
+                } else {
+                    let _ = fs::remove_file(&tmp);
+                }
             } else {
                 let _ = fs::remove_file(&tmp);
             }
@@ -291,6 +310,7 @@ pub fn try_acquire_device(
                 kind,
                 device: device.to_string(),
                 holder: None,
+                io_blocked: true,
             });
         }
     };
@@ -324,12 +344,16 @@ pub fn try_acquire_device(
                 kind,
                 device: device.to_string(),
                 holder,
+                io_blocked: false,
             })
         }
+        // Lỗi lock không phải `WouldBlock` (vd FS không hỗ trợ flock) → io_blocked,
+        // để tầng trên fail-open thay vì báo "thiết bị bận" giả.
         Err(_) => Err(MediaDeviceBusy {
             kind,
             device: device.to_string(),
             holder: None,
+            io_blocked: true,
         }),
     }
 }
@@ -347,7 +371,9 @@ pub fn is_device_held_by_other_profile(
     let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
         return false;
     };
-    match file.try_lock() {
+    // Shared lock: không tranh exclusive với lease đang giữ (tránh cản cuộc gọi khác
+    // trong khoảnh khắc quét thiết bị).
+    match file.try_lock_shared() {
         Ok(()) => {
             let _ = file.unlock();
             false
@@ -382,8 +408,24 @@ pub fn acquire_device_with_handoff(
                 return Err(busy);
             }
             let holder_id = busy.holder_profile_id().to_string();
-            if holder_id.is_empty() || holder_id == profile_id {
+            if busy.io_blocked {
+                // Lỗi I/O FS (không phải bận thật): không poll vô ích, trả ngay để
+                // `acquire_for_current_profile` fail-open.
                 return Err(busy);
+            }
+            if holder_id.is_empty() || holder_id == profile_id {
+                // Cùng hồ sơ (teardown ngắn) hoặc chưa đọc được holder (probe):
+                // poll/retry tối đa ~600ms (12 × 50ms) trước khi kết luận bận,
+                // tránh từ chối oan khi lease cũ đang nhả dở.
+                let mut last = busy;
+                for _ in 0..12 {
+                    std::thread::sleep(Duration::from_millis(50));
+                    match try_acquire_device(root, kind, device, profile_id, profile_label) {
+                        Ok(lease) => return Ok(lease),
+                        Err(next) => last = next,
+                    }
+                }
+                return Err(last);
             }
             if !invoke_handoff_hook(kind, &holder_id) {
                 return Err(busy);
@@ -414,7 +456,13 @@ pub fn acquire_for_current_profile(
     let profile_id = crate::profile::active_profile_id();
     let label = current_profile_display_label(&root);
     let resolved = resolve_canonical_device(kind, device);
-    acquire_device_with_handoff(&root, kind, &resolved, profile_id, &label, allow_handoff).map(Some)
+    match acquire_device_with_handoff(&root, kind, &resolved, profile_id, &label, allow_handoff) {
+        Ok(lease) => Ok(Some(lease)),
+        // Lỗi I/O tệp khoá (FS chỉ đọc / không hỗ trợ flock) → fail-open `Ok(None)`:
+        // không chặn cuộc gọi chỉ vì không ghi được file khoá nội bộ.
+        Err(busy) if busy.io_blocked => Ok(None),
+        Err(busy) => Err(busy),
+    }
 }
 
 #[cfg(test)]
@@ -494,6 +542,70 @@ mod tests {
         .expect("re-acquire succeeds immediately after drop");
         drop(lease2);
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn handoff_same_holder_polls_until_lease_released_within_150ms() {
+        let root = temp_root("handoff-poll");
+        let lease1 = try_acquire_device(
+            &root,
+            MediaDeviceKind::Camera,
+            "/dev/video0",
+            "profile-1",
+            "A",
+        )
+        .expect("first acquire");
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(lease1);
+        });
+        // Holder == profile_id: phải poll/retry thay vì trả Err(busy) ngay.
+        let lease2 = acquire_device_with_handoff(
+            &root,
+            MediaDeviceKind::Camera,
+            "/dev/video0",
+            "profile-1",
+            "A",
+            true,
+        )
+        .expect("same-holder poll must succeed after release");
+        drop(lease2);
+        releaser.join().unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn is_device_held_by_other_profile_does_not_block_self() {
+        let root = temp_root("held-self");
+        let lease = try_acquire_device(
+            &root,
+            MediaDeviceKind::Camera,
+            "/dev/video0",
+            "default",
+            "Cá nhân",
+        )
+        .expect("acquire");
+        // Chính mình (cùng profile + pid) → không tính là bị giữ bởi hồ sơ khác.
+        assert!(!is_device_held_by_other_profile(
+            &root,
+            MediaDeviceKind::Camera,
+            "/dev/video0",
+            "default"
+        ));
+        assert!(is_device_held_by_other_profile(
+            &root,
+            MediaDeviceKind::Camera,
+            "/dev/video0",
+            "profile-2"
+        ));
+        drop(lease);
+        assert!(!is_device_held_by_other_profile(
+            &root,
+            MediaDeviceKind::Camera,
+            "/dev/video0",
+            "profile-2"
+        ));
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -35,6 +35,10 @@ impl ProfileIpcCmd {
 pub struct InstanceGuard {
     #[cfg(unix)]
     socket_path: Option<std::path::PathBuf>,
+    /// Exclusive flock trên `<socket>.lock` giữ suốt vòng đời tiến trình (Unix):
+    /// triệt tiêu race double-launch giữa kiểm tra kết nối và `bind`.
+    #[cfg(unix)]
+    _lock_file: Option<std::fs::File>,
     #[cfg(target_os = "windows")]
     _mutex_handle: usize,
     #[cfg(target_os = "windows")]
@@ -43,6 +47,10 @@ pub struct InstanceGuard {
     _event_quit: usize,
     #[cfg(target_os = "windows")]
     _event_release_cam: usize,
+    #[cfg(target_os = "windows")]
+    _event_stop: usize,
+    #[cfg(target_os = "windows")]
+    ipc_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 #[cfg(unix)]
@@ -60,8 +68,21 @@ impl Drop for InstanceGuard {
 impl Drop for InstanceGuard {
     fn drop(&mut self) {
         use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::SetEvent;
+        // Signal dừng + join luồng IPC TRƯỚC khi đóng handle: luồng đang
+        // `WaitForMultipleObjects` trên các event này, đóng handle trước khi
+        // luồng dùng xong là UB (`STATUS_INVALID_HANDLE`).
+        if self._event_stop != 0 {
+            unsafe {
+                let _ = SetEvent(self._event_stop as _);
+            }
+        }
+        if let Some(handle) = self.ipc_thread.take() {
+            let _ = handle.join();
+        }
         unsafe {
             for h in [
+                self._event_stop,
                 self._event_release_cam,
                 self._event_quit,
                 self._event_show,
@@ -85,6 +106,82 @@ pub fn unix_socket_filename(profile_id: &str) -> String {
     } else {
         format!("zalux-r-{clean}.sock")
     }
+}
+
+/// Trần độ dài đường dẫn Unix socket an toàn (macOS `SUN_LEN` = 104B, Linux = 108B):
+/// giữ ở mức ≤ 96 byte để tương thích cả hai hệ.
+#[cfg(unix)]
+pub(crate) const UNIX_SOCKET_PATH_MAX: usize = 96;
+
+#[cfg(unix)]
+fn uid_tag() -> String {
+    // Linux: `/proc/self/loginuid` (không cần thêm crate libc vào bin crate).
+    if let Ok(raw) = std::fs::read_to_string("/proc/self/loginuid") {
+        let t = raw.trim();
+        if !t.is_empty() && t != "4294967295" {
+            return t.to_string();
+        }
+    }
+    if let Ok(u) = std::env::var("UID") {
+        let t = u.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    if let Ok(u) = std::env::var("USER") {
+        let t = u.trim();
+        if !t.is_empty()
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return t.to_string();
+        }
+    }
+    "user".to_string()
+}
+
+/// Thư mục IPC riêng theo UID trong thư mục tạm hệ thống (mode `0700` trên Unix),
+/// thay fallback `/tmp/zalux-r` dùng chung trước đây.
+#[cfg(unix)]
+fn private_ipc_temp_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("zalux-{}", uid_tag()));
+    use std::os::unix::fs::DirBuilderExt as _;
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    dir
+}
+
+#[cfg(unix)]
+fn hashed_socket_filename(profile_id: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    let digest = Sha256::digest(profile_id.as_bytes());
+    let mut hex = String::with_capacity(16);
+    for b in &digest[..8] {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    format!("z-{hex}.sock")
+}
+
+/// Chọn đường dẫn socket Unix sao cho độ dài toàn đường dẫn ≤ [`UNIX_SOCKET_PATH_MAX`]:
+/// ưu tiên `base/<tên thường>`; quá dài → thư mục `0700` theo UID trong temp;
+/// vẫn dài → tên socket băm 16 hex SHA-256 của `profile_id` (`z-<hash16>.sock`).
+#[cfg(unix)]
+pub(crate) fn unix_socket_path_with_base(
+    base: &std::path::Path,
+    profile_id: &str,
+) -> std::path::PathBuf {
+    let candidate = base.join(unix_socket_filename(profile_id));
+    if candidate.as_os_str().len() <= UNIX_SOCKET_PATH_MAX {
+        return candidate;
+    }
+    let fallback = private_ipc_temp_dir().join(unix_socket_filename(profile_id));
+    if fallback.as_os_str().len() <= UNIX_SOCKET_PATH_MAX {
+        return fallback;
+    }
+    let hashed = private_ipc_temp_dir().join(hashed_socket_filename(profile_id));
+    if hashed.as_os_str().len() <= UNIX_SOCKET_PATH_MAX {
+        return hashed;
+    }
+    std::env::temp_dir().join(hashed_socket_filename(profile_id))
 }
 
 /// Tên các đối tượng đồng bộ Win32 theo từng hồ sơ (`default` giữ nguyên tương thích ngược).
@@ -149,6 +246,8 @@ pub fn acquire_or_activate_with_link(link: Option<&str>) -> Option<InstanceGuard
         return Some(InstanceGuard {
             #[cfg(unix)]
             socket_path: None,
+            #[cfg(unix)]
+            _lock_file: None,
             #[cfg(target_os = "windows")]
             _mutex_handle: 0,
             #[cfg(target_os = "windows")]
@@ -157,6 +256,10 @@ pub fn acquire_or_activate_with_link(link: Option<&str>) -> Option<InstanceGuard
             _event_quit: 0,
             #[cfg(target_os = "windows")]
             _event_release_cam: 0,
+            #[cfg(target_os = "windows")]
+            _event_stop: 0,
+            #[cfg(target_os = "windows")]
+            ipc_thread: None,
         });
     }
 
@@ -255,26 +358,33 @@ pub(crate) fn ipc_base_dir() -> std::path::PathBuf {
             return p;
         }
     }
-    let dir = zalo_app::root_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("zalux-r"));
+    let dir = zalo_app::root_data_dir().unwrap_or_else(|_| private_ipc_temp_dir());
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
 
 #[cfg(unix)]
 fn unix_socket_path_for(profile_id: &str) -> std::path::PathBuf {
-    ipc_base_dir().join(unix_socket_filename(profile_id))
+    unix_socket_path_with_base(&ipc_base_dir(), profile_id)
+}
+
+/// Chuẩn hoá + kiểm tra link trong lệnh `OPEN_LINK`: chỉ chấp nhận link mời
+/// nhóm qua [`crate::api::canonical_group_invite_link`], trả dạng canonical.
+#[cfg(unix)]
+fn validated_open_link(cmd: &str) -> Option<String> {
+    let link = parse_open_link_command(cmd)?;
+    crate::api::canonical_group_invite_link(&link)
 }
 
 #[cfg(unix)]
 fn dispatch_ipc_command(raw: &str) {
     let cmd = raw.trim();
-    if let Some(link) = parse_open_link_command(cmd) {
+    if parse_open_link_command(cmd).is_some() {
         // Chỉ chuyển tiếp link mời nhóm đã chuẩn hoá (phòng thủ: tiến trình gửi
         // có thể bị giả mạo cục bộ) rồi mới đẩy tới luồng UI (#239).
-        if link.starts_with("https://zalo.me/g/") {
+        if let Some(canon) = validated_open_link(cmd) {
             super::tray::request_show_main();
-            super::tray::request_open_link(link);
+            super::tray::request_open_link(canon);
         }
         return;
     }
@@ -290,7 +400,7 @@ fn dispatch_ipc_command(raw: &str) {
 #[cfg(unix)]
 fn acquire_unix(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard> {
     use std::io::{Read as _, Write as _};
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::time::Duration;
 
@@ -315,7 +425,50 @@ fn acquire_unix(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard> {
         return None;
     }
 
-    // 2) Không kết nối được (socket cũ mồ côi sau crash) → dọn và bind mới.
+    // 2) Exclusive flock trên `<socket>.lock` TRƯỚC khi dọn + bind và giữ trong
+    //    `InstanceGuard` suốt vòng đời: triệt tiêu race double-launch (tiến trình
+    //    khác đang khởi động giữ flock nhưng chưa bind socket kịp để connect).
+    let lock_path = {
+        let mut s = sock_path.clone().into_os_string();
+        s.push(".lock");
+        std::path::PathBuf::from(s)
+    };
+    let mut lock_opts = std::fs::OpenOptions::new();
+    lock_opts.create(true).read(true).write(true).truncate(false);
+    lock_opts.mode(0o600);
+    let lock_file = match lock_opts.open(&lock_path) {
+        Ok(f) => f,
+        Err(_) => {
+            return Some(InstanceGuard {
+                socket_path: None,
+                _lock_file: None,
+            });
+        }
+    };
+    let lock_guard: Option<std::fs::File> = match lock_file.try_lock() {
+        Ok(()) => Some(lock_file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            // Tiến trình đầu đang khởi động chưa kịp bind socket: chờ ngắn tối đa
+            // ~200ms (5 × 40ms) để chuyển tiếp `OPEN_LINK` / `SHOW` thay vì rơi mất.
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(40));
+                if let Ok(mut stream) = UnixStream::connect(&sock_path) {
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                    let _ = match link {
+                        Some(link) => stream.write_all(format!("OPEN_LINK {link}\n").as_bytes()),
+                        None => stream.write_all(ProfileIpcCmd::Show.wire_line()),
+                    };
+                    let _ = stream.flush();
+                    break;
+                }
+            }
+            info!("[single-instance] Hồ sơ '{profile_id}' đang khởi động ở tiến trình khác");
+            return None;
+        }
+        Err(_) => None,
+    };
+
+    // 3) Không kết nối được (socket cũ mồ côi sau crash) → dọn và bind mới.
     if sock_path.exists() {
         let _ = std::fs::remove_file(&sock_path);
     }
@@ -326,7 +479,10 @@ fn acquire_unix(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard> {
                 "[single-instance] Không bind được socket {:?}: {e} — bỏ qua guard",
                 sock_path
             );
-            return Some(InstanceGuard { socket_path: None });
+            return Some(InstanceGuard {
+                socket_path: None,
+                _lock_file: lock_guard,
+            });
         }
     };
     let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
@@ -350,6 +506,7 @@ fn acquire_unix(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard> {
 
     Some(InstanceGuard {
         socket_path: Some(sock_path),
+        _lock_file: lock_guard,
     })
 }
 
@@ -367,12 +524,7 @@ fn take_pending_link(profile_id: &str) -> Option<String> {
     let path = pending_link_path(profile_id)?;
     let raw = std::fs::read_to_string(&path).ok()?;
     let _ = std::fs::remove_file(&path);
-    let link = raw.trim().to_string();
-    if link.starts_with("https://zalo.me/g/") {
-        Some(link)
-    } else {
-        None
-    }
+    crate::api::canonical_group_invite_link(raw.trim())
 }
 
 #[cfg(target_os = "windows")]
@@ -404,6 +556,8 @@ fn acquire_windows(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard
             _event_show: 0,
             _event_quit: 0,
             _event_release_cam: 0,
+            _event_stop: 0,
+            ipc_thread: None,
         });
     }
 
@@ -416,7 +570,25 @@ fn acquire_windows(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard
                 if let Some(dir) = path.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
-                let _ = std::fs::write(&path, link);
+                // Ghi `.tmp` rồi `rename` (atomic) sang `pending-link.txt` để
+                // tiến trình đang chạy không bao giờ đọc nửa dòng link.
+                let tmp = path.with_extension("txt.tmp");
+                if std::fs::write(&tmp, link).is_ok() {
+                    let mut renamed = false;
+                    for attempt in 0..3 {
+                        if std::fs::rename(&tmp, &path).is_ok() {
+                            renamed = true;
+                            break;
+                        }
+                        if attempt < 2 {
+                            std::thread::sleep(std::time::Duration::from_millis(15));
+                        }
+                    }
+                    if !renamed {
+                        let _ = std::fs::remove_file(&path);
+                        let _ = std::fs::rename(&tmp, &path);
+                    }
+                }
             }
         }
         let ev = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, show_name.as_ptr()) };
@@ -436,16 +608,34 @@ fn acquire_windows(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard
     let ev_show = unsafe { CreateEventW(ptr::null(), 0, 0, show_name.as_ptr()) };
     let ev_quit = unsafe { CreateEventW(ptr::null(), 0, 0, quit_name.as_ptr()) };
     let ev_rel_cam = unsafe { CreateEventW(ptr::null(), 0, 0, rel_cam_name.as_ptr()) };
-    if !ev_show.is_null() && !ev_quit.is_null() && !ev_rel_cam.is_null() {
+    // Event dừng riêng để `Drop` signal + join luồng IPC trước khi đóng handle.
+    let stop_name_s = if profile_id.is_empty() || profile_id == DEFAULT_PROFILE_ID {
+        "Local\\ZaluxIpcStopEvent_v1".to_string()
+    } else {
+        format!("Local\\ZaluxIpcStopEvent_v1_{profile_id}")
+    };
+    let stop_name = to_wide(&stop_name_s);
+    let ev_stop = unsafe { CreateEventW(ptr::null(), 0, 0, stop_name.as_ptr()) };
+    let ipc_thread = if !ev_show.is_null()
+        && !ev_quit.is_null()
+        && !ev_rel_cam.is_null()
+        && !ev_stop.is_null()
+    {
         let h_show = ev_show as usize;
         let h_quit = ev_quit as usize;
         let h_rel = ev_rel_cam as usize;
+        let h_stop = ev_stop as usize;
         let profile_id_owned = profile_id.to_string();
-        let _ = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name(format!("zalux-ipc-{profile_id}"))
             .spawn(move || loop {
-                let handles: [HANDLE; 3] = [h_show as HANDLE, h_quit as HANDLE, h_rel as HANDLE];
-                let r = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, INFINITE) };
+                let handles: [HANDLE; 4] = [
+                    h_show as HANDLE,
+                    h_quit as HANDLE,
+                    h_rel as HANDLE,
+                    h_stop as HANDLE,
+                ];
+                let r = unsafe { WaitForMultipleObjects(4, handles.as_ptr(), 0, INFINITE) };
                 if r == WAIT_OBJECT_0 {
                     super::tray::request_show_main();
                     // Link mời nhóm chuyển tiếp qua pending-link.txt (#239).
@@ -458,16 +648,22 @@ fn acquire_windows(profile_id: &str, link: Option<&str>) -> Option<InstanceGuard
                 } else if r == WAIT_OBJECT_0 + 2 {
                     super::tray::request_release_camera();
                 } else {
+                    // Stop event (`Drop`) hoặc lỗi chờ: dừng lặng, không hệt như QUIT.
                     break;
                 }
-            });
-    }
+            })
+            .ok()
+    } else {
+        None
+    };
 
     Some(InstanceGuard {
         _mutex_handle: mutex as usize,
         _event_show: ev_show as usize,
         _event_quit: ev_quit as usize,
         _event_release_cam: ev_rel_cam as usize,
+        _event_stop: ev_stop as usize,
+        ipc_thread,
     })
 }
 
@@ -515,6 +711,51 @@ mod tests {
             None
         );
         assert_eq!(extract_group_invite_cli_arg(Vec::<String>::new()), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validated_open_link_rejects_empty_and_evil_codes() {
+        assert_eq!(validated_open_link("OPEN_LINK https://zalo.me/g/?evil"), None);
+        assert_eq!(validated_open_link("OPEN_LINK https://zalo.me/g/"), None);
+        assert_eq!(
+            validated_open_link("OPEN_LINK https://evil.example/g/abc"),
+            None
+        );
+        assert_eq!(
+            validated_open_link("OPEN_LINK https://zalo.me/g/abc123"),
+            Some("https://zalo.me/g/abc123".to_string())
+        );
+        assert_eq!(
+            validated_open_link("OPEN_LINK zalo.me/g/abc123?utm=x"),
+            Some("https://zalo.me/g/abc123".to_string())
+        );
+        // Dispatch với input xấu: không panic, không chuyển tiếp link.
+        dispatch_ipc_command("OPEN_LINK https://zalo.me/g/?evil");
+        dispatch_ipc_command("OPEN_LINK https://zalo.me/g/");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_socket_path_never_exceeds_safe_len() {
+        let long_base = std::path::PathBuf::from(format!("/tmp/{}", "a".repeat(120)));
+        let profile32 = "p".repeat(32);
+        let p = unix_socket_path_with_base(&long_base, &profile32);
+        assert!(
+            p.as_os_str().len() <= UNIX_SOCKET_PATH_MAX,
+            "path quá dài: {:?} ({} byte)",
+            p,
+            p.as_os_str().len()
+        );
+        // Base ngắn: giữ nguyên đường dẫn tương thích cũ.
+        assert_eq!(
+            unix_socket_path_with_base(std::path::Path::new("/tmp"), "profile-2"),
+            std::path::PathBuf::from("/tmp/zalux-r-profile-2.sock")
+        );
+        assert_eq!(
+            unix_socket_path_with_base(std::path::Path::new("/tmp"), "default"),
+            std::path::PathBuf::from("/tmp/zalux-r.sock")
+        );
     }
 
     #[test]

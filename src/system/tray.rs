@@ -28,6 +28,10 @@ static TRAY_ALIVE: AtomicBool = AtomicBool::new(false);
 /// `true` khi một tiến trình Zalux khác đang giữ biểu tượng System Tray dùng chung
 /// (giữ đúng 1 icon Tray gọn gàng cho mọi cửa sổ hồ sơ, đồng thời vẫn cho phép thu gọn xuống tray).
 static SHARED_TRAY_ALIVE: AtomicBool = AtomicBool::new(false);
+/// `HWND` cửa sổ tray Win32 (đặt khi tạo window, xoá về `0` khi thoát) để
+/// `wake_for_quit()` gửi `WM_CLOSE` đánh thức vòng `GetMessageW` dọn dẹp.
+#[cfg(target_os = "windows")]
+static WIN_TRAY_HWND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static INSTALLED_MS: AtomicI64 = AtomicI64::new(0);
 static EVENT_TX: std::sync::OnceLock<crate::system::EventTx> = std::sync::OnceLock::new();
 
@@ -92,6 +96,19 @@ pub fn notify_shared_state_changed() {
 /// Đánh thức vòng lặp tray khi tiến trình bắt đầu thoát để nhả khoá Tray Host ngay lập tức.
 pub fn wake_for_quit() {
     tray_notify().notify_one();
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+        let hwnd = WIN_TRAY_HWND.load(ORDERING);
+        if hwnd != 0 {
+            // `WM_CLOSE` → `DestroyWindow` → `WM_DESTROY`/`PostQuitMessage`:
+            // vòng `GetMessageW` lập tức dọn `Shell_NotifyIconW(NIM_DELETE)`
+            // + `DestroyWindow(hwnd)` + `ReleaseMutex` trước khi process exit.
+            unsafe {
+                let _ = PostMessageW(hwnd as _, WM_CLOSE, 0, 0);
+            }
+        }
+    }
 }
 
 /// Đẩy yêu cầu mở link (đặc biệt link mời nhóm `zalo.me/g/...` chuyển tiếp từ
@@ -969,17 +986,18 @@ mod platform {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-        DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, HICON,
+        DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON,
         HWND_MESSAGE, ICONINFO, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
         PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN,
         TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-        WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW,
+        WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WM_USER,
+        WNDCLASSW,
     };
 
     use super::{
-        BADGE_DIRTY, EVENT_TX, MENU_DIRTY, ORDERING, SHARED_TRAY_ALIVE, TRAY_ALIVE,
-        accounts_submenu_label, badge_label, bake_badge, base_icon_rgba, menu_event_is_echo,
-        note_installed, rgba_to_premultiplied_bgra, tray_icon_rgba, unread_total, window_title,
+        BADGE_DIRTY, EVENT_TX, MENU_DIRTY, ORDERING, SHARED_TRAY_ALIVE, TRAY_ALIVE, WIN_TRAY_HWND,
+        accounts_submenu_label, badge_label, bake_badge, menu_event_is_echo, note_installed,
+        rgba_to_premultiplied_bgra, tray_icon_rgba, unread_total, window_title,
     };
     use crate::i18n::{Lang, t};
     use crate::system::{EventTx, profiles, window_state};
@@ -1255,6 +1273,8 @@ mod platform {
                     if item.unread > 0 {
                         label.push_str(&format!(" ({})", badge_label(item.unread)));
                     }
+                    // Escape `&` → `&&`: Win32 menu coi `&` là mnemonic gạch chân.
+                    let label = label.replace('&', "&&");
                     let w = wide_nul(&label);
                     AppendMenuW(hsub, MF_STRING, CMD_PROFILE_BASE + idx, w.as_ptr());
                 }
@@ -1376,6 +1396,13 @@ mod platform {
                 }
                 0
             }
+            WM_CLOSE => {
+                // Quit chủ động (kể cả qua `std::process::exit` ở luồng khác):
+                // huỷ cửa sổ tray để `WM_DESTROY`/`PostQuitMessage` dọn sạch.
+                super::WIN_TRAY_HWND.store(0, super::ORDERING);
+                DestroyWindow(hwnd);
+                0
+            }
             WM_DESTROY => {
                 PostQuitMessage(0);
                 0
@@ -1488,6 +1515,8 @@ mod platform {
                     return;
                 }
 
+                WIN_TRAY_HWND.store(hwnd as usize, ORDERING);
+
                 let mut current_unread = profiles::total_unread_across_profiles(unread_total());
                 let mut current_icon = create_hicon_32(&base_rgba, current_unread, size);
                 let mut nid: NOTIFYICONDATAW = core::mem::zeroed();
@@ -1534,7 +1563,10 @@ mod platform {
                         let _ = MENU_DIRTY.swap(false, ORDERING);
                         let peer_ping = !refresh_ev.is_null()
                             && WaitForSingleObject(refresh_ev, 0) == WAIT_OBJECT_0;
-                        if badge_dirty || peer_ping {
+                        // Overlay chưa từng áp dụng mà đã có unread (khởi động):
+                        // vẫn phải sync, nếu không badge taskbar bị bỏ sót vĩnh viễn.
+                        let overlay_missing = overlay_hwnd_applied == 0 && unread_total() > 0;
+                        if badge_dirty || peer_ping || overlay_missing {
                             let local_u = unread_total();
                             sync_taskbar_overlay(
                                 &taskbar,
@@ -1566,6 +1598,8 @@ mod platform {
 
                 super::note_tray_unavailable();
                 Shell_NotifyIconW(NIM_DELETE, &nid);
+                WIN_TRAY_HWND.store(0, ORDERING);
+                DestroyWindow(hwnd);
                 if !current_icon.is_null() {
                     DestroyIcon(current_icon);
                 }

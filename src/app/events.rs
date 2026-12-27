@@ -2949,6 +2949,10 @@ pub fn handle_system_event(store: &Entity<AppStore>, payload: Value, cx: &mut Ap
             });
         }
         "release-camera" => {
+            // Nhả cả Settings camera preview (đồng thời thả `cam_lease`) để
+            // profile khác cần gọi video không bị chặn bởi preview đang mở.
+            let _stopped_settings_preview =
+                zalo_app::call_video::request_stop_settings_camera_preview();
             let (stop_1v1, stop_grp) = store.update(cx, |s, cx| {
                 let mut released_1v1 = false;
                 let mut released_grp = false;
@@ -2999,14 +3003,24 @@ pub fn handle_system_event(store: &Entity<AppStore>, payload: Value, cx: &mut Ap
             if url.is_empty() {
                 return;
             }
-            if store.read(cx).logged_in {
+            // Chuẩn hoá: không phải link mời nhóm hợp lệ → bỏ qua hẳn, không bao
+            // giờ rơi vào `social_actions::open_link` → `open_external`.
+            let Some(canon) = crate::api::canonical_group_invite_link(&url) else {
+                return;
+            };
+            let (logged_in, locked) = {
+                let s = store.read(cx);
+                (s.logged_in, s.app_lock.locked())
+            };
+            if logged_in && !locked {
                 store.update(cx, |_, cx| {
                     cx.emit(AppEvent::FocusMainWindow);
                 });
-                crate::app::social_actions::open_link(store, &url, cx);
+                crate::app::social_actions::open_group_link_preview(store.clone(), canon, cx);
             } else {
+                // Chưa đăng nhập hoặc đang khoá app: cất canonical để mở sau.
                 store.update(cx, |s, cx| {
-                    s.pending_invite_link = Some(url);
+                    s.pending_invite_link = Some(canon);
                     cx.notify();
                 });
             }

@@ -6218,13 +6218,50 @@ pub fn group_invite_link_code(url: &str) -> Option<String> {
     fn trim_trailing_punct(s: &str) -> &str {
         s.trim_end_matches([')', '.', ',', ']', '>', '"', '\''])
     }
-    let trimmed = trim_trailing_punct(
+    // Percent-decode nhẹ (`%3A`→`:`, `%2F`→`/`, `%3F`→`?`, `%26`→`&`, `%3D`→`=`...)
+    // cho dạng `zalo://open?link=https%3A%2F%2Fzalo.me%2Fg%2F<...>`: không thêm crate.
+    fn percent_decode_light(s: &str) -> String {
+        fn hex_val(b: u8) -> Option<u8> {
+            match b {
+                b'0'..=b'9' => Some(b - b'0'),
+                b'a'..=b'f' => Some(b - b'a' + 10),
+                b'A'..=b'F' => Some(b - b'A' + 10),
+                _ => None,
+            }
+        }
+        let bytes = s.as_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((h << 4) | l);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    let trimmed_raw = trim_trailing_punct(
         url.trim()
             .trim_start_matches(['(', '[', '{', '"', '\'', '<']),
     );
-    if trimmed.is_empty() {
+    if trimmed_raw.is_empty() {
         return None;
     }
+    let is_zalo_pre = trimmed_raw
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("zalo://"));
+    let decoded_buf: String;
+    let trimmed: &str = if is_zalo_pre {
+        decoded_buf = percent_decode_light(trimmed_raw);
+        &decoded_buf
+    } else {
+        trimmed_raw
+    };
     // Bản sao ASCII-lowercase giữ nguyên độ dài byte để cắt theo chỉ số an toàn.
     let lower = trimmed.to_ascii_lowercase();
     let (rest, rest_lower, is_zalo_scheme) = if let Some(r) = lower.strip_prefix("https://") {
@@ -6264,15 +6301,22 @@ pub fn group_invite_link_code(url: &str) -> Option<String> {
             idx + "zalo.me/g/".len()
         }
     };
+    // Tách mã theo `?`/`#`/`/`/`&` và khoảng trắng để không dính `&utm_source=...`.
     let raw_code = trimmed[scheme_len + code_start..]
-        .split(['?', '#', '/'])
+        .split(|c: char| matches!(c, '?' | '#' | '/' | '&') || c.is_whitespace())
         .next()
         .unwrap_or("");
     let code = trim_trailing_punct(raw_code.trim()).to_string();
-    if code.is_empty() {
-        None
-    } else {
+    // Ràng buộc ký tự mã mời hợp lệ (chống dính query/path lạ hoặc mã quá dài).
+    if !code.is_empty()
+        && code.len() <= 64
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
         Some(code)
+    } else {
+        None
     }
 }
 
@@ -9778,6 +9822,45 @@ mod tests {
             Some("https://zalo.me/g/Code42".into())
         );
         assert_eq!(canonical_group_invite_link("https://example.com/g/abc"), None);
+    }
+
+    #[test]
+    fn group_invite_link_code_splits_query_params_and_rejects_bad_codes() {
+        // Không dính tham số truy vấn (`?utm=...` hay `&utm=...`).
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/code123?utm_source=chat"),
+            Some("code123".into())
+        );
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/code123&utm_source=chat"),
+            Some("code123".into())
+        );
+        // `zalo://` chứa link đã percent-encode toàn bộ (`%3A`/`%2F`...).
+        assert_eq!(
+            group_invite_link_code("zalo://open?link=https%3A%2F%2Fzalo.me%2Fg%2Fcode123"),
+            Some("code123".into())
+        );
+        assert_eq!(
+            canonical_group_invite_link("zalo://open?link=https%3A%2F%2Fzalo.me%2Fg%2Fcode123"),
+            Some("https://zalo.me/g/code123".into())
+        );
+        // Mã chứa ký tự lạ / khoảng trắng đầu mã / quá 64 ký tự → từ chối.
+        assert_eq!(group_invite_link_code("https://zalo.me/g/ab$cd"), None);
+        assert_eq!(group_invite_link_code("https://zalo.me/g/ab.cd"), None);
+        assert_eq!(group_invite_link_code("https://zalo.me/g/ ab"), None);
+        assert_eq!(
+            group_invite_link_code(&format!("https://zalo.me/g/{}", "a".repeat(65))),
+            None
+        );
+        assert_eq!(
+            group_invite_link_code(&format!("https://zalo.me/g/{}", "a".repeat(64))),
+            Some("a".repeat(64))
+        );
+        // Dấu `-`/`_` trong mã hợp lệ.
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/ab-c_d12"),
+            Some("ab-c_d12".into())
+        );
     }
 
     #[test]

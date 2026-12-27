@@ -34,11 +34,20 @@ static LIVE_GUARD: OnceLock<Mutex<Option<ProfileLiveGuard>>> = OnceLock::new();
 pub struct ProfileLiveGuard {
     _lock_file: File,
     status_path: PathBuf,
+    owner_pid: u32,
 }
 
 impl Drop for ProfileLiveGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.status_path);
+        // Chỉ xoá file status nếu nó vẫn thuộc tiến trình sở hữu guard này
+        // (tiến trình khác ghi đè/tiếp quản thì giữ nguyên).
+        let overwritten_by_other = fs::read(&self.status_path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<RuntimeStatus>(&raw).ok())
+            .is_some_and(|st| st.pid != 0 && st.pid != self.owner_pid);
+        if !overwritten_by_other {
+            let _ = fs::remove_file(&self.status_path);
+        }
     }
 }
 
@@ -239,11 +248,14 @@ fn acquire_registry_lock(root: &Path) -> Result<File, String> {
     fs::create_dir_all(root).map_err(|e| format!("tạo thư mục gốc {}: {e}", root.display()))?;
     crate::vault::set_dir_mode_0700(root);
     let path = registry_lock_path(root);
-    let file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let file = opts
         .open(&path)
         .map_err(|e| format!("mở khoá danh bạ hồ sơ: {e}"))?;
     file.lock()
@@ -275,12 +287,31 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String>
         .and_then(|()| f.sync_all())
         .map_err(|e| format!("ghi tệp tạm {}: {e}", tmp.display()))?;
     drop(f);
-    if fs::rename(&tmp, path).is_err() {
-        let _ = fs::remove_file(path);
-        fs::rename(&tmp, path).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("đổi tên {}: {e}", path.display())
-        })?;
+    // Retry `rename` với backoff ngắn thay vì xoá file đích trước: không bao giờ
+    // mất file gốc nếu rename tạm lỗi (đặc biệt trên Windows/FS bận khoá).
+    let mut renamed = false;
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..3 {
+        match fs::rename(&tmp, path) {
+            Ok(()) => {
+                renamed = true;
+                break;
+            }
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
+        }
+    }
+    if !renamed {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "đổi tên {}: {}",
+            path.display(),
+            last_err.map(|e| e.to_string()).unwrap_or_else(|| "rename thất bại".to_string())
+        ));
     }
     crate::vault::set_file_mode_0600(path);
     Ok(())
@@ -428,25 +459,74 @@ pub fn remove_profile(root: &Path, profile_id: &str) -> Result<(), String> {
     if clean == DEFAULT_PROFILE_ID {
         return Err("Không thể xoá hồ sơ mặc định.".to_string());
     }
-    if is_profile_live(root, &clean) {
-        return Err("Hãy đóng cửa sổ của tài khoản này trước khi xoá hồ sơ.".to_string());
+    // 1) Khoá danh bạ TRƯỚC khi kiểm tra live (chống TOCTOU với tiến trình ghi danh bạ).
+    let _reg_lock = acquire_registry_lock(root)?;
+    // 2) Giữ exclusive lock trên `alive-<id>.lock` suốt quá trình xoá:
+    //    `WouldBlock` → hồ sơ đang chạy ở tiến trình khác.
+    let rt = runtime_dir(root);
+    fs::create_dir_all(&rt).map_err(|e| format!("tạo thư mục runtime: {e}"))?;
+    let alive_path = alive_lock_path(root, &clean);
+    let alive_file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&alive_path)
+        .map_err(|e| format!("mở khoá sống của hồ sơ: {e}"))?;
+    match alive_file.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            return Err("Hãy đóng cửa sổ của tài khoản này trước khi xoá hồ sơ.".to_string());
+        }
+        Err(e) => {
+            return Err(format!("khoá trạng thái hồ sơ thất bại: {e}"));
+        }
     }
-    let _lock = acquire_registry_lock(root)?;
+
     let mut reg = load_registry(root);
-    let before = reg.profiles.len();
-    reg.profiles.retain(|p| p.id != clean);
-    if reg.profiles.len() == before {
+    if !reg.profiles.iter().any(|p| p.id == clean) {
         return Err("Không tìm thấy hồ sơ cần xoá.".to_string());
     }
-    write_json_atomic(&registry_path(root), &reg)?;
 
+    // 3) Xoá thư mục dữ liệu trước (retry ngắn — file có thể vừa đóng trên Windows).
+    //    THẤT BẠI → trả Err ngay: KHÔNG sửa `profiles.json`, KHÔNG xoá khoá Keyring.
     let dir = profile_data_dir(root, &clean);
     if dir != root && dir.exists() {
-        let _ = fs::remove_dir_all(&dir);
+        let mut removed = false;
+        let mut last_err: Option<std::io::Error> = None;
+        for attempt in 0..5 {
+            match fs::remove_dir_all(&dir) {
+                Ok(()) => {
+                    removed = true;
+                    break;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 4 {
+                        std::thread::sleep(std::time::Duration::from_millis(30));
+                    }
+                }
+            }
+        }
+        if !removed {
+            return Err(format!(
+                "Không xoá được thư mục hồ sơ {}: {}",
+                dir.display(),
+                last_err.map(|e| e.to_string()).unwrap_or_else(|| "không rõ".to_string())
+            ));
+        }
     }
+
+    // 4) Chỉ sau khi xoá thư mục thành công mới cập nhật danh bạ, xoá status
+    //    rồi mới xoá master key trong OS Keyring.
+    reg.profiles.retain(|p| p.id != clean);
+    write_json_atomic(&registry_path(root), &reg)?;
     let _ = fs::remove_file(runtime_status_path(root, &clean));
-    let _ = fs::remove_file(alive_lock_path(root, &clean));
     crate::vault::delete_profile_master_key(&clean);
+
+    // Nhả khoá sống rồi dọn file lock mồ côi (giữ nguyên hành vi cũ ở cuối tiến trình).
+    drop(alive_file);
+    let _ = fs::remove_file(&alive_path);
     Ok(())
 }
 
@@ -467,11 +547,31 @@ pub fn acquire_live_marker(root: &Path, profile_id: &str) -> Result<(), String> 
         .open(&lock_path)
         .map_err(|e| format!("mở khoá trạng thái hồ sơ: {e}"))?;
     crate::vault::set_file_mode_0600(&lock_path);
-    let _ = file.try_lock();
+    // Retry try_lock 5 lần × 20ms; vẫn không lấy được khoá → Err thay vì âm thầm
+    // chạy không có cờ sống (tránh 2 tiến trình cùng nhận là instance hợp lệ).
+    let mut acquired = false;
+    for attempt in 0..5 {
+        match file.try_lock() {
+            Ok(()) => {
+                acquired = true;
+                break;
+            }
+            Err(fs::TryLockError::WouldBlock) if attempt < 4 => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => break,
+        }
+    }
+    if !acquired {
+        return Err(format!(
+            "Hồ sơ '{clean}' đang chạy ở một tiến trình Zalux khác."
+        ));
+    }
 
     let guard = ProfileLiveGuard {
         _lock_file: file,
         status_path: runtime_status_path(root, &clean),
+        owner_pid: std::process::id(),
     };
     let slot = LIVE_GUARD.get_or_init(|| Mutex::new(None));
     if let Ok(mut g) = slot.lock() {
@@ -505,7 +605,8 @@ pub fn is_profile_live(root: &Path, profile_id: &str) -> bool {
     let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
         return false;
     };
-    match file.try_lock() {
+    // Shared lock: không tranh exclusive với `acquire_live_marker` đang giữ khoá.
+    match file.try_lock_shared() {
         Ok(()) => {
             // Không ai giữ khoá → tiến trình đã kết thúc.
             let _ = file.unlock();
@@ -646,6 +747,55 @@ mod tests {
         let p_new = allocate_new_profile(&root).expect("slot freed");
         assert_eq!(p_new.id, "profile-2");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // LIVE_GUARD là slot dùng chung toàn tiến trình: serialize 2 test dùng nó.
+    static LIVE_MARKER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn acquire_live_marker_and_is_profile_live_do_not_contend() {
+        let _serial = LIVE_MARKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = temp_root("live1");
+        allocate_new_profile(&root).expect("profile-2");
+        acquire_live_marker(&root, "profile-2").expect("acquire live marker");
+        // Vừa giữ khoá exclusive, vừa đọc shared → phải thấy đang live, không tranh khoá.
+        assert!(is_profile_live(&root, "profile-2"));
+        // Acquire lần 2 khi khoá đang giữ → Err (retry 5×20ms rồi từ chối).
+        assert!(acquire_live_marker(&root, "profile-2").is_err());
+        release_live_marker();
+        assert!(!is_profile_live(&root, "profile-2"));
+        // Sau khi release, acquire lại bình thường.
+        acquire_live_marker(&root, "profile-2").expect("re-acquire");
+        assert!(is_profile_live(&root, "profile-2"));
+        release_live_marker();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_profile_rejects_live_profile_and_keeps_registry() {
+        let _serial = LIVE_MARKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = temp_root("live2");
+        allocate_new_profile(&root).expect("profile-2");
+        acquire_live_marker(&root, "profile-2").expect("acquire live marker");
+
+        assert!(remove_profile(&root, "profile-2").is_err());
+        let reg = load_registry(&root);
+        assert!(
+            reg.profiles.iter().any(|p| p.id == "profile-2"),
+            "registry phải giữ nguyên khi profile đang live"
+        );
+        assert!(root.join("profiles").join("profile-2").is_dir());
+
+        release_live_marker();
+        remove_profile(&root, "profile-2").expect("remove after release");
+        assert!(!root.join("profiles").join("profile-2").exists());
+        let reg_after = load_registry(&root);
+        assert!(!reg_after.profiles.iter().any(|p| p.id == "profile-2"));
         let _ = fs::remove_dir_all(&root);
     }
 

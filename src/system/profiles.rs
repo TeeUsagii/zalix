@@ -2,6 +2,7 @@
 //! chuyển cửa sổ qua IPC và tổng hợp danh sách tài khoản cho Tray / Menu Avatar).
 
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 use tracing::warn;
 pub use zalo_app::profile::{
@@ -74,7 +75,10 @@ pub fn install_media_handoff_hook() {
 /// Khởi chạy một tiến trình Zalux độc lập cho `profile_id` (`zalux-r --profile <id>`).
 pub fn spawn_profile_process(profile_id: &str) -> Result<(), String> {
     let clean = validate_profile_id(profile_id)?;
-    let exe = std::env::current_exe().map_err(|e| format!("không xác định binary zalux-r: {e}"))?;
+    // AppImage trên Linux: `current_exe()` trỏ file tạm đã giải nén → dùng
+    // `resolved_current_exe()` (ưu tiên `$APPIMAGE`) để tiến trình con tồn tại lâu dài.
+    let exe = super::window_state::resolved_current_exe()
+        .ok_or_else(|| "không xác định binary zalux-r".to_string())?;
     let mut cmd = Command::new(exe);
     if clean != DEFAULT_PROFILE_ID {
         cmd.arg("--profile").arg(&clean);
@@ -91,9 +95,27 @@ pub fn spawn_profile_process(profile_id: &str) -> Result<(), String> {
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
 
-    cmd.spawn()
-        .map(|_| ())
-        .map_err(|e| format!("không thể mở cửa sổ cho hồ sơ '{clean}': {e}"))
+    match cmd.spawn() {
+        Ok(child) => {
+            // Thu hoạch tiến trình con để không bao giờ rò zombie `<defunct>`
+            // (Unix): 1 thread siêu nhẹ chỉ `wait()` rồi kết thúc.
+            #[cfg(unix)]
+            {
+                let mut child = child;
+                let _ = std::thread::Builder::new()
+                    .name("zalux-child-reap".into())
+                    .spawn(move || {
+                        let _ = child.wait();
+                    });
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = &child;
+            }
+            Ok(())
+        }
+        Err(e) => Err(format!("không thể mở cửa sổ cho hồ sơ '{clean}': {e}")),
+    }
 }
 
 /// Chuyển/hiện cửa sổ của `profile_id` nếu đang mở, hoặc khởi chạy tiến trình độc lập nếu đang đóng.
@@ -214,6 +236,42 @@ pub fn total_unread_across_profiles(local_unread: i64) -> i64 {
     local.saturating_add(peer_unread)
 }
 
+/// Cache trạng thái runtime cục bộ trong RAM (MED-02): tick `unread` tần suất cao
+/// chỉ cập nhật cache này rồi ghi file — không quét đĩa/`list_live_statuses` mỗi tick.
+#[derive(Clone, Default)]
+struct LocalStatusCache {
+    display_name: String,
+    uid: String,
+    in_call: bool,
+    unread: i64,
+    seeded: bool,
+}
+
+fn local_status_cache() -> &'static Mutex<LocalStatusCache> {
+    static CACHE: OnceLock<Mutex<LocalStatusCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(LocalStatusCache::default()))
+}
+
+fn lock_local_status_cache() -> std::sync::MutexGuard<'static, LocalStatusCache> {
+    local_status_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Nạp cache lần đầu từ danh bạ hồ sơ (chỉ 1 lần/phiên); identity tường minh về
+/// sau luôn ghi đè cache nên không bao giờ cần quét lại đĩa.
+fn seed_local_status_cache(cache: &mut LocalStatusCache, root: &std::path::Path) {
+    if cache.seeded {
+        return;
+    }
+    cache.seeded = true;
+    let reg = zalo_app::profile::load_registry(root);
+    if let Some(entry) = reg.profiles.iter().find(|p| p.id == active_profile_id()) {
+        cache.display_name = entry.display_name.clone();
+        cache.uid = entry.uid.clone();
+    }
+}
+
 /// Cập nhật siêu dữ liệu hiển thị (`uid`, `display_name`) và trạng thái runtime (`unread`, `in_call`)
 /// cho hồ sơ hiện tại, rồi báo Tray Host làm mới badge/menu.
 pub fn sync_local_identity_and_status(
@@ -229,14 +287,22 @@ pub fn sync_local_identity_and_status(
     if let Err(err) = zalo_app::profile::update_profile_identity(&root, id, uid, display_name) {
         warn!("[profile] không thể cập nhật profiles.json: {err}");
     }
-    let st = RuntimeStatus {
-        profile_id: id.to_string(),
-        pid: std::process::id(),
-        display_name: display_name.trim().to_string(),
-        uid: uid.trim().to_string(),
-        unread: unread.max(0),
-        in_call,
-        updated_ms: 0,
+    let st = {
+        let mut cache = lock_local_status_cache();
+        cache.display_name = display_name.trim().to_string();
+        cache.uid = uid.trim().to_string();
+        cache.unread = unread.max(0);
+        cache.in_call = in_call;
+        cache.seeded = true;
+        RuntimeStatus {
+            profile_id: id.to_string(),
+            pid: std::process::id(),
+            display_name: cache.display_name.clone(),
+            uid: cache.uid.clone(),
+            unread: cache.unread,
+            in_call: cache.in_call,
+            updated_ms: 0,
+        }
     };
     if let Err(err) = zalo_app::profile::write_runtime_status(&root, &st) {
         warn!("[profile] không thể cập nhật runtime status: {err}");
@@ -245,34 +311,25 @@ pub fn sync_local_identity_and_status(
 }
 
 /// Cập nhật nhanh riêng số tin chưa đọc vào trạng thái runtime và thông báo Tray Host.
+/// Chỉ đọc/ghi cache RAM đã seed (không gọi `list_live_statuses` trên mỗi tick).
 pub fn sync_local_unread_status(unread: i64) {
     let Ok(root) = zalo_app::root_data_dir() else {
         return;
     };
     let id = active_profile_id();
-    let existing = zalo_app::profile::list_live_statuses(&root)
-        .into_iter()
-        .find(|s| s.profile_id == id);
-    let (display_name, uid, in_call) = match existing {
-        Some(prev) => (prev.display_name, prev.uid, prev.in_call),
-        None => {
-            let reg = zalo_app::profile::load_registry(&root);
-            let entry = reg.profiles.into_iter().find(|p| p.id == id);
-            (
-                entry.as_ref().map(|e| e.display_name.clone()).unwrap_or_default(),
-                entry.map(|e| e.uid).unwrap_or_default(),
-                false,
-            )
+    let st = {
+        let mut cache = lock_local_status_cache();
+        seed_local_status_cache(&mut cache, root.as_path());
+        cache.unread = unread.max(0);
+        RuntimeStatus {
+            profile_id: id.to_string(),
+            pid: std::process::id(),
+            display_name: cache.display_name.clone(),
+            uid: cache.uid.clone(),
+            unread: cache.unread,
+            in_call: cache.in_call,
+            updated_ms: 0,
         }
-    };
-    let st = RuntimeStatus {
-        profile_id: id.to_string(),
-        pid: std::process::id(),
-        display_name,
-        uid,
-        unread: unread.max(0),
-        in_call,
-        updated_ms: 0,
     };
     let _ = zalo_app::profile::write_runtime_status(&root, &st);
     super::tray::notify_shared_state_changed();
