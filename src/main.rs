@@ -155,6 +155,7 @@ fn open_main_window(
         cx.new(|cx| Root::new(shell, window, cx))
     });
 
+    let want_maximized = maximized && !selftest::is_headless_self_test();
     cx.spawn(async move |cx: &mut AsyncApp| match open_task.await {
         Ok(handle) => {
             *main_win.borrow_mut() = Some(handle);
@@ -170,6 +171,16 @@ fn open_main_window(
                     });
                 }
             });
+            if want_maximized {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(80))
+                    .await;
+                let _ = handle.update(cx, |_, window, _| {
+                    if !window.is_maximized() {
+                        window.zoom_window();
+                    }
+                });
+            }
         }
         Err(err) => {
             *reopening_main.borrow_mut() = false;
@@ -183,6 +194,8 @@ fn open_main_window(
 struct LightboxWinSlot {
     handle: Option<WindowHandle<Root>>,
     opening: bool,
+    opened_at: Option<std::time::Instant>,
+    expect_maximized: bool,
 }
 
 #[derive(Default)]
@@ -248,12 +261,21 @@ fn sync_lightbox_window(
                 && oy < f32::from(b.origin.y + b.size.height)
         });
         if !on_any_display {
-            bounds = Bounds::centered(
-                None,
-                ui::zoom::window_size(1600.0, 980.0, cx.primary_display().as_deref()),
-                cx,
-            );
+            bounds = match saved {
+                Some((_, _, w, h, _)) => Bounds::centered(
+                    None,
+                    ui::zoom::unscaled_window_size(w as f64, h as f64),
+                    cx,
+                ),
+                None => Bounds::centered(
+                    None,
+                    ui::zoom::window_size(1600.0, 980.0, cx.primary_display().as_deref()),
+                    cx,
+                ),
+            };
         }
+        slot.borrow_mut().opened_at = Some(std::time::Instant::now());
+        slot.borrow_mut().expect_maximized = maximized;
         let window_bounds = if maximized {
             WindowBounds::Maximized(bounds)
         } else {
@@ -279,11 +301,17 @@ fn sync_lightbox_window(
             let store_close = store_entity.clone();
             let slot_close = slot_open.clone();
             window.on_window_should_close(cx, move |window, cx| {
-                save_lightbox_bounds(window);
+                let (expect_max, opened) = {
+                    let s = slot_close.borrow();
+                    (s.expect_maximized, s.opened_at)
+                };
+                save_lightbox_bounds_guarded(window, expect_max, opened);
                 {
                     let mut s = slot_close.borrow_mut();
                     s.handle = None;
                     s.opening = false;
+                    s.opened_at = None;
+                    s.expect_maximized = false;
                 }
                 // Việc xoá reply/nháp khi đóng do LightboxView tự xử lý qua observer
                 // `lightbox -> None` (chỉ khi khung trả lời đang mở trong lightbox);
@@ -301,6 +329,7 @@ fn sync_lightbox_window(
         });
         let slot_spawn = slot.clone();
         let store_flag = store.clone();
+        let want_max_lb = maximized;
         cx.spawn(async move |cx: &mut AsyncApp| match open_task.await {
             Ok(handle) => {
                 let still_open = store_flag.update(cx, |s, cx| {
@@ -318,9 +347,24 @@ fn sync_lightbox_window(
                 sl.opening = false;
                 if still_open {
                     sl.handle = Some(handle);
-                } else {
                     drop(sl);
-                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    if want_max_lb {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(80))
+                            .await;
+                        let _ = handle.update(cx, |_, window, _| {
+                            if !window.is_maximized() {
+                                window.zoom_window();
+                            }
+                        });
+                    }
+                } else {
+                    let (expect_max, opened) = (sl.expect_maximized, sl.opened_at);
+                    drop(sl);
+                    let _ = handle.update(cx, |_, window, _| {
+                        save_lightbox_bounds_guarded(window, expect_max, opened);
+                        window.remove_window();
+                    });
                 }
             }
             Err(err) => {
@@ -337,17 +381,18 @@ fn sync_lightbox_window(
         })
         .detach();
     } else {
-        let handle = {
+        let (handle, expect_max, opened_at) = {
             let mut s = slot.borrow_mut();
-            if !s.opening {
-                s.handle.take()
-            } else {
-                None
-            }
+            let expect = s.expect_maximized;
+            let opened = s.opened_at;
+            let handle = if !s.opening { s.handle.take() } else { None };
+            s.opened_at = None;
+            s.expect_maximized = false;
+            (handle, expect, opened)
         };
         if let Some(h) = handle {
             let _ = h.update(cx, |_, window, _| {
-                save_lightbox_bounds(window);
+                save_lightbox_bounds_guarded(window, expect_max, opened_at);
                 window.remove_window();
             });
         }
@@ -503,6 +548,20 @@ fn save_lightbox_bounds(window: &mut gpui::Window) {
         return;
     }
     api::save_lightbox_window_bounds(x, y, w, h, maximized);
+}
+
+fn save_lightbox_bounds_guarded(
+    window: &mut gpui::Window,
+    expect_maximized: bool,
+    opened_at: Option<std::time::Instant>,
+) {
+    if expect_maximized
+        && !window.is_maximized()
+        && opened_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1200))
+    {
+        return;
+    }
+    save_lightbox_bounds(window);
 }
 
 #[cfg(target_os = "linux")]

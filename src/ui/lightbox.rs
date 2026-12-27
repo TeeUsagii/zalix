@@ -151,6 +151,8 @@ pub struct LightboxView {
     /// Chuỗi debounce lưu hình học cửa sổ lightbox (mẫu như cửa sổ chính ở `ui/mod.rs`).
     geom_seq: u64,
     pending_geom: Option<(f32, f32, f32, f32, bool)>,
+    opened_at: std::time::Instant,
+    expect_maximized: bool,
     /// Các tin đã quote/trả lời ảnh hiện tại (tải từ DB khi chuyển slide).
     related: Vec<api::Message>,
     related_for: String,
@@ -340,6 +342,15 @@ impl LightboxView {
         // cửa sổ chính vào setting lightbox mỗi khi cửa sổ chính thay đổi kích thước.
         let bounds_sub = if separate_window {
             cx.observe_window_bounds(window, |this, window, cx| {
+            if window.is_maximized() {
+                this.expect_maximized = false;
+            }
+            if this.expect_maximized
+                && !window.is_maximized()
+                && this.opened_at.elapsed() < Duration::from_millis(1200)
+            {
+                return;
+            }
             if !this.store.read(cx).lightbox_in_window {
                 return;
             }
@@ -365,7 +376,18 @@ impl LightboxView {
                 let to_save = weak
                     .update(cx, |this, _cx| {
                         if this.geom_seq == seq {
-                            this.pending_geom.take()
+                            let geom = this.pending_geom.take();
+                            match geom {
+                                Some(g)
+                                    if this.expect_maximized
+                                        && !g.4
+                                        && this.opened_at.elapsed()
+                                            < Duration::from_millis(1200) =>
+                                {
+                                    None
+                                }
+                                other => other,
+                            }
                         } else {
                             None
                         }
@@ -410,6 +432,11 @@ impl LightboxView {
             reply_seen_key: String::new(),
             geom_seq: 0,
             pending_geom: None,
+            opened_at: std::time::Instant::now(),
+            expect_maximized: separate_window
+                && crate::api::lightbox_window_bounds()
+                    .map(|(_, _, _, _, m)| m)
+                    .unwrap_or(false),
             related: Vec::new(),
             related_for: String::new(),
             related_loading: false,
