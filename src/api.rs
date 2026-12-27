@@ -3810,9 +3810,10 @@ pub fn chat_search_kind_of(msg_type: &str, text: &str) -> ChatSearchKind {
         || mt.contains("recommended")
         || (mt != "chat.undo"
             && mt != "recall"
-            && (text.contains("http://")
-                || text.contains("https://")
-                || text.contains("zalo.me/")))
+            && {
+                let tl = text.to_ascii_lowercase();
+                tl.contains("http://") || tl.contains("https://") || tl.contains("zalo.me/")
+            })
     {
         ChatSearchKind::Link
     } else {
@@ -6152,15 +6153,77 @@ pub(crate) fn parse_lightbox_window_bounds(
     ))
 }
 
-/// Hình học cửa sổ lightbox đã lưu: `(x, y, width, height, maximized)`.
+/// Cache RAM hình học lightbox: `None` (ngoài) = chưa prewarm; `Some(None)` = DB trống.
+/// Đọc trên UI thread chỉ chạm mutex O(1) này, tuyệt đối không gọi SQLite đồng bộ.
+static LIGHTBOX_WIN_CACHE: OnceLock<Mutex<Option<Option<(f32, f32, f32, f32, bool)>>>> =
+    OnceLock::new();
+
+fn lightbox_win_cache() -> &'static Mutex<Option<Option<(f32, f32, f32, f32, bool)>>> {
+    LIGHTBOX_WIN_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn set_lightbox_win_cache(v: Option<(f32, f32, f32, f32, bool)>) {
+    if let Ok(mut g) = lightbox_win_cache().lock() {
+        *g = Some(v);
+    }
+}
+
+/// Nạp hình học lightbox từ DB vào cache RAM (1 lần, chạy luồng nền lúc khởi động).
+/// Không ghi đè nếu người dùng đã kịp lưu hình học mới vào cache RAM trong phiên này.
+pub fn prewarm_lightbox_window_bounds() {
+    let parsed = core()
+        .db
+        .setting("lightbox_window")
+        .as_deref()
+        .and_then(parse_lightbox_window_bounds);
+    if let Ok(mut g) = lightbox_win_cache().lock() {
+        if g.is_none() {
+            *g = Some(parsed);
+        }
+    }
+}
+
+/// Hình học cửa sổ lightbox đã lưu: `(x, y, width, height, maximized)` — đọc từ cache RAM.
 pub fn lightbox_window_bounds() -> Option<(f32, f32, f32, f32, bool)> {
-    let raw = core().db.setting("lightbox_window")?;
-    parse_lightbox_window_bounds(&raw)
+    let cached = lightbox_win_cache()
+        .lock()
+        .ok()
+        .and_then(|g| *g);
+    match cached {
+        Some(v) => v,
+        None => {
+            #[cfg(test)]
+            {
+                // Test chưa prewarm: fallback đọc DB (không nằm trên UI thread của app thật).
+                let raw = core().db.setting("lightbox_window")?;
+                let parsed = parse_lightbox_window_bounds(&raw);
+                set_lightbox_win_cache(parsed);
+                parsed
+            }
+            #[cfg(not(test))]
+            {
+                None
+            }
+        }
+    }
 }
 
 pub fn save_lightbox_window_bounds(x: f32, y: f32, w: f32, h: f32, maximized: bool) {
+    // Cập nhật cache RAM ngay để lần mở tiếp theo trong cùng phiên thấy ngay.
+    set_lightbox_win_cache(Some((x, y, w, h, maximized)));
     let v = json!({"x": x, "y": y, "w": w, "h": h, "maximized": maximized});
     core().db.set_setting("lightbox_window", &v.to_string());
+}
+
+/// Cập nhật cache RAM đồng bộ O(1) rồi đẩy ghi SQLite xuống nền (`spawn_bg` → `spawn_blocking`).
+pub fn save_lightbox_window_bounds_async(x: f32, y: f32, w: f32, h: f32, maximized: bool) {
+    set_lightbox_win_cache(Some((x, y, w, h, maximized)));
+    drop(crate::app::spawn_bg(async move {
+        let _ = tokio::task::spawn_blocking(move || {
+            save_lightbox_window_bounds(x, y, w, h, maximized)
+        })
+        .await;
+    }));
 }
 
 /// Thông tin nhóm xem trước từ link mời công khai (`/api/group/link/ginfo`, #122).
@@ -9642,6 +9705,10 @@ mod tests {
         assert_eq!(chat_search_kind_of("chat.recommended", ""), ChatSearchKind::Link);
         assert_eq!(
             chat_search_kind_of("webchat", "xem https://a.b"),
+            ChatSearchKind::Link
+        );
+        assert_eq!(
+            chat_search_kind_of("webchat", "HTTPS://ZALO.ME/G/ABC"),
             ChatSearchKind::Link
         );
         assert_eq!(chat_search_kind_of("webchat", "chào"), ChatSearchKind::All);

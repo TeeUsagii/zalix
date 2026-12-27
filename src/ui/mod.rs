@@ -280,6 +280,7 @@ impl RootShell {
                     if *logged_in {
                         let (w, h, max) = system::saved_chat_window_size();
                         this.expect_maximized = max;
+                        this.opened_at = std::time::Instant::now();
                         let (cur_w, cur_h, cur_max, _) = system::window_geometry(window);
                         let login_sized =
                             !cur_max && !window.is_maximized() && (cur_w < 500.0 || cur_h < 560.0);
@@ -986,8 +987,7 @@ impl RootShell {
                     || s.profile_modal_open
                     || s.person_card.is_some()
                     || s.group_popup_open
-                    || s.forward_for.is_some()
-                    || s.forward_batch.is_some()
+                    || !s.forward_msgs().is_empty()
                     || s.forward_media.is_some()
                     || s.poll_modal_open
                     || s.reminder_modal_open
@@ -1019,9 +1019,7 @@ impl RootShell {
                     return true;
                 }
                 if s.chat_search_open {
-                    s.chat_search_open = false;
-                    s.chat_search_q.clear();
-                    s.chat_search_hits.clear();
+                    s.reset_chat_search();
                     cx.notify();
                     return true;
                 }

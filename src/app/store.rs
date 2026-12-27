@@ -235,6 +235,7 @@ pub struct AppStore {
     /// `None` = tất cả, `Some("me")` = chính mình, `Some(uid)` = thành viên cụ thể.
     pub chat_search_sender: Option<String>,
     pub chat_search_time: api::ChatSearchTimeRange,
+    pub chat_search_loading: bool,
     pub uploads: HashMap<String, (i64, i64)>,
     pub react_at: (f64, f64),
     pub quick_react_code: String,
@@ -255,6 +256,9 @@ pub struct AppStore {
     pub person_card: Option<api::GroupMember>,
     /// Popover menu Avatar trên Rail desktop (Hồ sơ cá nhân · Tài khoản · Thêm tài khoản mới).
     pub avatar_menu_open: bool,
+    /// Mốc thời gian popover avatar vừa đóng bằng click-outside (chống mở lại
+    /// ngay trong cùng một cú bấm lan xuống nút avatar).
+    pub avatar_menu_closed_at: Option<std::time::Instant>,
     /// Danh sách hồ sơ đã nạp ở nền cho menu Avatar (cập nhật qua `spawn_bg`, không chặn UI).
     pub profile_menu_items: Vec<crate::system::profiles::ProfileMenuItem>,
     /// Mã hồ sơ đang chờ bấm xác nhận lần 2 để xoá trong menu Avatar.
@@ -545,6 +549,7 @@ impl AppStore {
             chat_search_kind: api::ChatSearchKind::default(),
             chat_search_sender: None,
             chat_search_time: api::ChatSearchTimeRange::default(),
+            chat_search_loading: false,
             uploads: HashMap::new(),
             react_at: (0.0, 0.0),
             quick_react_code,
@@ -559,6 +564,7 @@ impl AppStore {
             me: api::MeProfile::default(),
             person_card: None,
             avatar_menu_open: false,
+            avatar_menu_closed_at: None,
             profile_menu_items: Vec::new(),
             profile_delete_confirm: None,
             rail_tab: 0,
@@ -1124,6 +1130,10 @@ impl AppStore {
         self.todo_loading = false;
         self.show_info = false;
         self.person_card = None;
+        self.avatar_menu_open = false;
+        self.avatar_menu_closed_at = None;
+        self.profile_delete_confirm = None;
+        self.group_link_preview = None;
 
         self.draft.clear();
         self.pending_attachments.clear();
@@ -1283,6 +1293,7 @@ impl AppStore {
         self.chat_search_kind = api::ChatSearchKind::All;
         self.chat_search_sender = None;
         self.chat_search_time = api::ChatSearchTimeRange::Any;
+        self.chat_search_loading = false;
     }
 
     pub fn active_thread(&self) -> Option<&api::Thread> {
@@ -1620,19 +1631,27 @@ impl AppStore {
     }
 
     /// Bỏ tin vừa bị xoá hoặc thu hồi khỏi hộp thoại Chuyển tiếp; không còn tin nào thì đóng.
-    pub fn drop_forward_msgs(&mut self, gone: impl Fn(&api::Message) -> bool) {
+    /// Trả `true` nếu có ít nhất 1 tin bị loại khỏi `forward_for` hoặc `forward_batch`.
+    pub fn drop_forward_msgs(&mut self, gone: impl Fn(&api::Message) -> bool) -> bool {
+        let mut dropped = false;
         if self.forward_for.as_ref().is_some_and(&gone) {
             self.forward_for = None;
+            dropped = true;
         }
         if let Some(mut batch) = self.forward_batch.take() {
+            let before = batch.len();
             batch.retain(|m| !gone(m));
+            if batch.len() < before {
+                dropped = true;
+            }
             if batch.len() > 1 {
                 self.forward_batch = Some(batch);
-            } else {
+            } else if batch.len() == 1 {
                 // Còn một tin thì gửi như tin đơn lẻ để hộp thoại tự đóng sau khi gửi.
                 self.forward_for = batch.pop();
             }
         }
+        dropped
     }
 
     /// Kiểm tra xem có bất kỳ modal/overlay chặn toàn màn hình nào đang mở hay không
@@ -1649,8 +1668,7 @@ impl AppStore {
             || self.group_popup_open
             || self.lightbox.is_some()
             || self.wallpaper.editor.is_some()
-            || self.forward_for.is_some()
-            || self.forward_batch.is_some()
+            || !self.forward_msgs().is_empty()
             || self.forward_media.is_some()
             || self.poll_modal_open
             || self.reminder_modal_open
@@ -2129,6 +2147,38 @@ mod draft_tests {
         assert!(s.peek_hovered_tid.is_none());
         assert!(!s.peek_timer_running);
         assert!(!s.unread_peek_open);
+    }
+
+    #[test]
+    fn forward_batch_empty_not_blocking_and_drop_reports_removed() {
+        let msg = |id: &str, cli_id: &str, text: &str| api::Message {
+            id: id.into(),
+            cli_id: cli_id.into(),
+            text: text.into(),
+            ..Default::default()
+        };
+        let mut s = AppStore::new();
+        s.app_lock.mode = crate::app::app_lock::Mode::Ready;
+        // Batch rỗng không được coi là modal chặn (HIGH-08).
+        s.forward_batch = Some(vec![]);
+        assert!(s.forward_msgs().is_empty());
+        assert!(!s.has_blocking_modal());
+        assert!(!s.drop_forward_msgs(|m| m.id == "nope"));
+
+        // 2 tin -> xoá 1: còn lại chuyển thành tin đơn `forward_for`, báo đã loại.
+        s.forward_batch = Some(vec![msg("a", "ca", "một"), msg("b", "cb", "hai")]);
+        assert!(s.has_blocking_modal());
+        assert!(s.drop_forward_msgs(|m| m.id == "a"));
+        assert!(s.forward_batch.is_none());
+        assert_eq!(s.forward_for.as_ref().map(|m| m.id.as_str()), Some("b"));
+        assert!(s.has_blocking_modal());
+
+        // Không khớp tin nào -> false và giữ nguyên; khớp tin cuối -> đóng sạch.
+        assert!(!s.drop_forward_msgs(|m| m.id == "zzz"));
+        assert!(s.forward_for.is_some());
+        assert!(s.drop_forward_msgs(|m| m.id == "b"));
+        assert!(s.forward_for.is_none());
+        assert!(!s.has_blocking_modal());
     }
 
     #[test]

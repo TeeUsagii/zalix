@@ -393,6 +393,16 @@ impl AudioCallState {
         });
         self.selected_bg_mode = prev_mode;
         self.selected_bg_image = prev_image;
+        // Thumb custom không khớp ảnh đã khôi phục sau rollback → xả GPU atlas ở nền.
+        if self
+            .bg_custom_thumb
+            .as_ref()
+            .is_some_and(|(p, _)| p != &self.selected_bg_image)
+        {
+            if let Some((_, img)) = self.bg_custom_thumb.take() {
+                crate::app::media_cache::queue_drop_image(img);
+            }
+        }
         self.cam_error = err;
         false
     }
@@ -1115,6 +1125,12 @@ impl SettingsModalView {
     }
 
     fn start_cam_preview(&mut self, cx: &mut Context<Self>) {
+        // Đang tải model ở đường khác: tuyệt đối không bắn song song tác vụ thứ hai
+        // làm lệch `bg_rollback`/`bg_download_gen` (#237).
+        if self.audio_call.bg_model_downloading {
+            cx.notify();
+            return;
+        }
         if self.audio_call.cam_preview_active || self.audio_call.cam_preview_starting {
             return;
         }
@@ -1166,6 +1182,10 @@ impl SettingsModalView {
     /// tự thử lại 1 lần sau 150ms nếu driver vừa nhả thiết bị) và giữ khung hình cũ
     /// trong lúc chuyển để không bị chớp đen.
     fn restart_cam_preview(&mut self, cx: &mut Context<Self>) {
+        if self.audio_call.bg_model_downloading {
+            cx.notify();
+            return;
+        }
         if !self.audio_call.cam_preview_active && !self.audio_call.cam_preview_starting {
             return;
         }
@@ -1279,12 +1299,35 @@ impl SettingsModalView {
             cx.notify();
             return;
         }
+        // Nhả camera ngay (tắt đèn LED) trong suốt quá trình tải model (#237):
+        // drop preview cũ ở nền TRƯỚC khi gọi `ensure_model_installed`, và nhớ
+        // ý định mở lại sau khi tải xong thành công.
+        let had_preview =
+            self.audio_call.cam_preview_active || self.audio_call.cam_preview_starting;
+        let resume_preview = had_preview;
+        let running_preview = if had_preview {
+            self.audio_call.cam_preview_gen = self.audio_call.cam_preview_gen.wrapping_add(1);
+            let running = self.audio_call.cam_preview.take();
+            self.audio_call.cam_preview_active = false;
+            self.audio_call.cam_preview_starting = false;
+            self.audio_call.cam_frame_seq = 0;
+            running
+        } else {
+            None
+        };
+        let preview_gen = self.audio_call.cam_preview_gen;
         self.audio_call.bg_model_downloading = true;
         self.audio_call.cam_error = None;
         self.audio_call.bg_download_gen = self.audio_call.bg_download_gen.wrapping_add(1);
         let gen = self.audio_call.bg_download_gen;
         cx.notify();
         cx.spawn(async move |this, cx| {
+            if let Some(running_preview) = running_preview {
+                let _ = crate::app::spawn_bg(async move {
+                    let _ = tokio::task::spawn_blocking(move || drop(running_preview)).await;
+                })
+                .await;
+            }
             let res = crate::app::spawn_bg(async move {
                 crate::system::webcam_bg::ensure_model_installed().await
             })
@@ -1302,10 +1345,14 @@ impl SettingsModalView {
                         if view.audio_call.apply_bg_model_finish(true, None) {
                             view.save_camera_background_bg(cx);
                         }
-                        if view.audio_call.cam_preview_active
-                            || view.audio_call.cam_preview_starting
+                        // Chỉ tự mở lại khi preview không bị tắt thủ công trong lúc tải
+                        // (`cam_preview_gen` đổi khi dừng preview) và test thiết bị
+                        // không bị chặn (đang có cuộc gọi/đã rời tab Âm thanh).
+                        if resume_preview
+                            && view.audio_call.cam_preview_gen == preview_gen
+                            && !device_tests_blocked(view.store.read(cx))
                         {
-                            view.restart_cam_preview(cx);
+                            view.start_cam_preview(cx);
                         }
                     }
                     Err(err) => {
@@ -1366,7 +1413,7 @@ impl SettingsModalView {
             .flatten();
             let _ = this.update(cx, |view, cx| {
                 if let Some(old) = view.audio_call.bg_custom_thumb.take() {
-                    view.audio_call.stale_preview_images.push(old.1);
+                    crate::app::media_cache::queue_drop_image(old.1);
                 }
                 view.audio_call.bg_custom_thumb = custom_thumb;
                 view.audio_call.cam_error = None;
@@ -1381,6 +1428,8 @@ impl SettingsModalView {
                     {
                         view.restart_cam_preview(cx);
                     }
+                    // Thumbnail/lựa chọn phải cập nhật ngay cả khi preview đang tắt.
+                    cx.notify();
                 } else {
                     view.ensure_bg_model_ready_then_apply(cx);
                 }
@@ -2791,6 +2840,7 @@ impl SettingsModalView {
                     .audio_call
                     .bg_custom_thumb
                     .as_ref()
+                    .filter(|(p, _)| p == &self.audio_call.selected_bg_image)
                     .map(|(_, im)| im.clone()),
                 _ => self.audio_call.bg_preset_thumbs.get(bg).cloned(),
             };

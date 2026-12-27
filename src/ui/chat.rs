@@ -1865,7 +1865,7 @@ impl ChatPaneView {
     }
 
     fn render_search_bar(&mut self, lang: Lang, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let (q, hits, idx, kind, sender, time_range, has_filters, sender_candidates) = {
+        let (q, hits, idx, kind, sender, time_range, has_filters, sender_candidates, search_loading) = {
             let s = self.store.read(cx);
             let has_filters = s.chat_search_has_filters();
             let sender_candidates = {
@@ -1950,11 +1950,14 @@ impl ChatPaneView {
                 s.chat_search_time,
                 has_filters,
                 sender_candidates,
+                s.chat_search_loading,
             )
         };
         let total = hits.len();
         let count_label = if q.trim().is_empty() && !has_filters {
             String::new()
+        } else if total == 0 && search_loading {
+            t(lang, "Đang tìm...", "Searching...").to_string()
         } else if total == 0 {
             t(lang, "0 kết quả", "0 results").to_string()
         } else {
@@ -2041,7 +2044,11 @@ impl ChatPaneView {
                 div()
                     .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if total == 0 { pal.danger } else { pal.muted })
+                    .text_color(if total == 0 && !search_loading {
+                        pal.danger
+                    } else {
+                        pal.muted
+                    })
                     .whitespace_nowrap()
                     .flex_shrink_0()
                     .child(count_label),
@@ -2198,6 +2205,7 @@ impl ChatPaneView {
                 .py(px(5.0))
                 .bg(pal.glass)
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
                 .child(self.search_filter_pill(
@@ -2455,6 +2463,8 @@ impl ChatPaneView {
                     h.text.chars().take(96).collect()
                 };
                 let body_fb = h.text.clone();
+                let media_title_fb = h.media_title.clone();
+                let media_url_fb = h.media_url.clone();
                 let who_fb = who.clone();
                 let active_hit = hi == clamped_idx;
 
@@ -2679,6 +2689,7 @@ impl ChatPaneView {
                     }
                     api::ChatSearchKind::All => None,
                 };
+                let line2_fb = line2_text.clone();
                 let context_prev = h.context_prev.clone();
 
                 list_box = list_box.child(
@@ -2700,11 +2711,33 @@ impl ChatPaneView {
                                 s.chat_search_idx = hi;
                                 cx.notify();
                             });
+                            let fb_body = if body_fb.trim().is_empty()
+                                || search_text_is_placeholder(&body_fb)
+                            {
+                                if !media_title_fb.trim().is_empty() {
+                                    media_title_fb.clone()
+                                } else if let Some(l2) = &line2_fb {
+                                    if l2.trim().is_empty() {
+                                        body_fb.clone()
+                                    } else {
+                                        l2.clone()
+                                    }
+                                } else {
+                                    body_fb.clone()
+                                }
+                            } else {
+                                body_fb.clone()
+                            };
                             let fb = MsgPreviewModalState {
                                 title: t(lang, "Tin nhắn", "Message").to_string(),
                                 sender: who_fb.clone(),
-                                body: body_fb.clone(),
-                                url: extract_first_url(&body_fb).unwrap_or_default(),
+                                body: fb_body,
+                                url: extract_first_url(&body_fb)
+                                    .or_else(|| {
+                                        (!media_url_fb.is_empty())
+                                            .then(|| media_url_fb.clone())
+                                    })
+                                    .unwrap_or_default(),
                                 ts,
                                 hint: t(
                                     lang,

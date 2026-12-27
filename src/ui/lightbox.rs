@@ -402,10 +402,7 @@ impl LightboxView {
                     .ok()
                     .flatten();
                 if let Some((x, y, w, h, mx)) = to_save {
-                    let _ = crate::app::spawn_bg(async move {
-                        crate::api::save_lightbox_window_bounds(x, y, w, h, mx);
-                    })
-                    .await;
+                    crate::api::save_lightbox_window_bounds_async(x, y, w, h, mx);
                 }
             })
             .detach();

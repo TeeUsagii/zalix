@@ -199,7 +199,7 @@ fn is_combining_diacritic(ch: char) -> bool {
 
 /// Gấp dấu tiếng Việt (cả NFC dựng sẵn lẫn dấu tổ hợp NFD) + hạ chữ thường dùng để so khớp
 /// cụm từ không dấu chính xác (vd: `"chi 2"` khớp `"chị 2"`, `"Chị 2 ơi"` nhưng không khớp `"chính ... 2026"`).
-fn fold_vi_diacritics(s: &str) -> String {
+pub fn fold_vi_diacritics(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars().flat_map(|c| c.to_lowercase()) {
         if is_combining_diacritic(ch) {
@@ -1224,13 +1224,14 @@ fn message_search_kind_matches(content_kind: &str, msg_type: &str, text: &str) -
         "file" => mt.contains("file"),
         "voice" => mt.contains("voice"),
         "link" => {
+            let tl = text.to_ascii_lowercase();
             mt.contains("link")
                 || mt.contains("recommended")
                 || (mt != "chat.undo"
                     && mt != "recall"
-                    && (text.contains("http://")
-                        || text.contains("https://")
-                        || text.contains("zalo.me/")))
+                    && (tl.contains("http://")
+                        || tl.contains("https://")
+                        || tl.contains("zalo.me/")))
         }
         _ => false,
     }
@@ -1323,6 +1324,10 @@ fn extract_search_media_preview(
     text: &str,
 ) -> (String, String, String, u64, u64) {
     let mt = msg_type.trim().to_lowercase();
+    // Tin đã thu hồi/xoá: không bao giờ trích URL/media preview.
+    if mt == "chat.undo" || mt == "recall" || mt == "chat.delete" {
+        return (String::new(), String::new(), String::new(), 0, 0);
+    }
     let c = serde_json::from_str::<Value>(content).unwrap_or(Value::Null);
     let params_owned: Option<Value> = match c.get("params") {
         Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok(),
@@ -1335,12 +1340,13 @@ fn extract_search_media_preview(
     let is_video = mt.contains("video");
     let is_file = mt.contains("file");
     let is_voice = mt.contains("voice");
+    let tl = text.to_ascii_lowercase();
     let is_link = mt.contains("link")
         || mt.contains("recommended")
         || mt.contains("webcontent")
-        || text.contains("http://")
-        || text.contains("https://")
-        || text.contains("zalo.me/");
+        || tl.contains("http://")
+        || tl.contains("https://")
+        || tl.contains("zalo.me/");
 
     if is_photo || is_video {
         let mut media_url = search_json_str(
@@ -5443,6 +5449,9 @@ fn merge_call_content(old: &str, new: &str) -> String {
                             &self.search_gen,
                             my_gen,
                         );
+                        if self.search_gen.load(std::sync::atomic::Ordering::Acquire) != my_gen {
+                            return Ok(Vec::new());
+                        }
                         return Ok(out);
                     }
                     // Từ khoá toàn ký tự đặc biệt: rơi xuống đường quét có trần bên dưới.
@@ -5535,6 +5544,9 @@ fn merge_call_content(old: &str, new: &str) -> String {
                 &self.search_gen,
                 my_gen,
             );
+            if self.search_gen.load(std::sync::atomic::Ordering::Acquire) != my_gen {
+                return Ok(Vec::new());
+            }
             Ok(out)
         })?
     }
@@ -11244,6 +11256,12 @@ mod tests {
         assert!(message_search_kind_matches("link", "chat.link", ""));
         assert!(message_search_kind_matches("link", "webchat", "xem https://a.b/c"));
         assert!(message_search_kind_matches("link", "webchat", "vào zalo.me/abc"));
+        // URL hoa thường lẫn lộn vẫn là link (MED-13).
+        assert!(message_search_kind_matches(
+            "link",
+            "webchat",
+            "HTTPS://ZALO.ME/G/ABC"
+        ));
         assert!(!message_search_kind_matches("link", "chat.undo", "https://a.b/c"));
         assert!(!message_search_kind_matches("bogus", "chat.photo", ""));
         assert!(MessageSearchFilter::default().is_empty());
@@ -11252,6 +11270,28 @@ mod tests {
             ..Default::default()
         }
         .is_empty());
+    }
+
+    #[test]
+    fn extract_search_media_preview_skips_recalled_and_handles_uppercase_link() {
+        let empty = (String::new(), String::new(), String::new(), 0, 0);
+        for mt in ["chat.undo", "recall", "chat.delete"] {
+            assert_eq!(
+                extract_search_media_preview(
+                    mt,
+                    r#"{"href":"https://cdn/x.jpg","thumb":"https://cdn/t.jpg","title":"x"}"#,
+                    "https://a.b/c",
+                ),
+                empty,
+                "tin {mt} không được trích preview"
+            );
+        }
+        let (_, url, _, _, _) = extract_search_media_preview(
+            "chat.link",
+            r#"{"href":"HTTPS://ZALO.ME/G/ABC"}"#,
+            "xem",
+        );
+        assert_eq!(url, "HTTPS://ZALO.ME/G/ABC");
     }
 
     #[test]

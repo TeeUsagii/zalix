@@ -132,6 +132,9 @@ fn open_main_window(
         ..Default::default()
     };
 
+    let want_maximized = maximized && !selftest::is_headless_self_test();
+    let main_opened_at = std::time::Instant::now();
+    let main_expect_max = want_maximized;
     let store_win = store.clone();
     let open_task = cx.open_window(opts, move |window, cx| {
         let scale = window.scale_factor().round().max(1.0) as i32;
@@ -146,8 +149,16 @@ fn open_main_window(
         // để khi mở lại từ biểu tượng tray luôn khôi phục đúng hình học cửa sổ.
         let store_close = store_win.clone();
         window.on_window_should_close(cx, move |window, cx| {
-            if store_close.read(cx).logged_in {
-                system::SystemManager::save_window_geometry(system::window_geometry(window));
+            let geom = system::window_geometry(window);
+            if store_close.read(cx).logged_in
+                && (geom.2 || (geom.0 >= 500.0 && geom.1 >= 560.0))
+                && !ui::should_skip_geom_save_during_restore(
+                    main_expect_max,
+                    geom.2,
+                    main_opened_at.elapsed(),
+                )
+            {
+                system::SystemManager::save_window_geometry(geom);
             }
             true
         });
@@ -155,7 +166,6 @@ fn open_main_window(
         cx.new(|cx| Root::new(shell, window, cx))
     });
 
-    let want_maximized = maximized && !selftest::is_headless_self_test();
     cx.spawn(async move |cx: &mut AsyncApp| match open_task.await {
         Ok(handle) => {
             *main_win.borrow_mut() = Some(handle);
@@ -284,8 +294,7 @@ fn sync_lightbox_window(
             .filter(|&(_, _, w, h, max)| max || (w >= 640.0 && h >= 420.0));
         let (mut bounds, maximized) = match saved {
             Some((x, y, w, h, max)) => {
-                let rw = w.max(960.0);
-                let rh = h.max(640.0);
+                let (rw, rh) = lightbox_clamped_size(w, h);
                 (
                     Bounds::new(
                         ui::zoom::unscaled_window_origin(x as f64, y as f64),
@@ -314,18 +323,9 @@ fn sync_lightbox_window(
                 && oy < f32::from(b.origin.y + b.size.height)
         });
         if !on_any_display {
-            bounds = match saved {
-                Some((_, _, w, h, _)) => Bounds::centered(
-                    None,
-                    ui::zoom::unscaled_window_size(w as f64, h as f64),
-                    cx,
-                ),
-                None => Bounds::centered(
-                    None,
-                    ui::zoom::window_size(1600.0, 980.0, cx.primary_display().as_deref()),
-                    cx,
-                ),
-            };
+            // Dùng thẳng kích thước đã clamp tối thiểu 960×640 ở trên, không lấy
+            // `w, h` thô chưa clamp từ `saved` (HIGH-10).
+            bounds = Bounds::centered(None, bounds.size, cx);
         }
         slot.borrow_mut().opened_at = Some(std::time::Instant::now());
         slot.borrow_mut().expect_maximized = maximized;
@@ -412,6 +412,9 @@ fn sync_lightbox_window(
                         save_lightbox_bounds_guarded(window, expect_max, opened);
                         window.remove_window();
                     });
+                    let mut sl = slot_spawn.borrow_mut();
+                    sl.opened_at = None;
+                    sl.expect_maximized = false;
                 } else if want_max_lb {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(80))
@@ -419,9 +422,13 @@ fn sync_lightbox_window(
                     // Zoom lại ở 80ms; nếu KWin/Mutter configure chậm mà ở
                     // 200ms vẫn chưa maximized thì zoom thêm 1 lần — tuyệt đối
                     // không zoom khi đã maximized (sẽ hoá thành unmaximize!).
+                    let slot80 = slot_spawn.clone();
                     let still_unmaximized = handle
                         .update(cx, |_, window, _| {
                             if window.is_maximized() {
+                                // Đã phóng to thật: user thu nhỏ chủ động trong 1.2s
+                                // phải được lưu bình thường (HIGH-09).
+                                slot80.borrow_mut().expect_maximized = false;
                                 false
                             } else {
                                 window.zoom_window();
@@ -433,8 +440,11 @@ fn sync_lightbox_window(
                         cx.background_executor()
                             .timer(std::time::Duration::from_millis(200))
                             .await;
+                        let slot200 = slot_spawn.clone();
                         let _ = handle.update(cx, |_, window, _| {
-                            if !window.is_maximized() {
+                            if window.is_maximized() {
+                                slot200.borrow_mut().expect_maximized = false;
+                            } else {
                                 window.zoom_window();
                             }
                         });
@@ -460,8 +470,13 @@ fn sync_lightbox_window(
             let expect = s.expect_maximized;
             let opened = s.opened_at;
             let handle = if !s.opening { s.handle.take() } else { None };
-            s.opened_at = None;
-            s.expect_maximized = false;
+            // Đang mở dở (`opening`) thì giữ nguyên `expect_maximized`/`opened_at`
+            // để `open_task.await` đọc được chuẩn rồi tự xoá sau khi lưu hình học;
+            // xoá sớm ở đây sẽ làm guard restore 1.2s mất tác dụng (HIGH-09).
+            if !s.opening {
+                s.opened_at = None;
+                s.expect_maximized = false;
+            }
             (handle, expect, opened)
         };
         let was_in_window = store.read(cx).lightbox_in_window;
@@ -612,6 +627,21 @@ fn sync_screenshot_window(
     }
 }
 
+/// Kích thước lightbox tối thiểu khi khôi phục từ hình học đã lưu (HIGH-10).
+fn lightbox_clamped_size(w: f32, h: f32) -> (f32, f32) {
+    (w.max(960.0), h.max(640.0))
+}
+
+/// Chỉ thu xuống khay khi không có link mời CLI chờ mở preview (LOW-10, #239).
+fn should_start_minimized(
+    explicit_minimized: bool,
+    start_minimized_setting: bool,
+    launched_via_autostart: bool,
+    has_cli_invite: bool,
+) -> bool {
+    !has_cli_invite && (explicit_minimized || (start_minimized_setting && launched_via_autostart))
+}
+
 fn save_lightbox_bounds(window: &mut gpui::Window) {
     let maximized = window.is_maximized();
     let (x, y, w, h) = match window.window_bounds() {
@@ -627,7 +657,7 @@ fn save_lightbox_bounds(window: &mut gpui::Window) {
     if w < 640.0 || h < 420.0 {
         return;
     }
-    api::save_lightbox_window_bounds(x, y, w, h, maximized);
+    api::save_lightbox_window_bounds_async(x, y, w, h, maximized);
 }
 
 fn save_lightbox_bounds_guarded(
@@ -1011,6 +1041,11 @@ fn main() {
         });
 
         let store = cx.new(|_| app::AppStore::new());
+        // Prewarm cache RAM hình học lightbox ở nền (spawn_blocking) lúc khởi động
+        // để `lightbox_window_bounds()` trên UI thread không bao giờ chạm SQLite.
+        drop(app::spawn_bg(async move {
+            let _ = tokio::task::spawn_blocking(api::prewarm_lightbox_window_bounds).await;
+        }));
         // Cold-start kèm link mời nhóm từ CLI (#239): cất vào pending để mở
         // preview ngay sau khi đăng nhập/phục hồi phiên xong.
         if pending_invite_link.is_some() {
@@ -1702,8 +1737,13 @@ fn main() {
             && !selftest::is_headless_self_test();
         // Chỉ ẩn xuống khay khi tự khởi động cùng hệ thống (`--autostart`) hoặc
         // có cờ tường minh `--minimized`; mở thủ công luôn hiện cửa sổ đầy đủ (#238).
-        let start_minimized = explicit_minimized
-            || (start_minimized_setting && launched_via_autostart);
+        let has_cli_invite = pending_invite_link.is_some();
+        let start_minimized = should_start_minimized(
+            explicit_minimized,
+            start_minimized_setting,
+            launched_via_autostart,
+            has_cli_invite,
+        );
         if start_minimized && boot_win.has_saved_session {
             system::SystemManager::set_window_focused(false);
             hidden_by_tray.set(true);
@@ -1801,5 +1841,48 @@ mod stdio_log_tests {
         assert_eq!(std::fs::metadata(&old_path).unwrap().len(), 32);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod wave_b2_window_tests {
+    use super::{lightbox_clamped_size, should_start_minimized};
+
+    #[test]
+    fn lightbox_clamped_size_never_below_960x640() {
+        assert_eq!(lightbox_clamped_size(100.0, 100.0), (960.0, 640.0));
+        assert_eq!(lightbox_clamped_size(0.0, 0.0), (960.0, 640.0));
+        assert_eq!(lightbox_clamped_size(1200.0, 900.0), (1200.0, 900.0));
+        assert_eq!(lightbox_clamped_size(800.0, 900.0), (960.0, 900.0));
+    }
+
+    #[test]
+    fn start_minimized_skipped_when_cli_invite_pending() {
+        // Có link mời CLI: luôn hiện cửa sổ preview thay vì ẩn xuống khay (LOW-10).
+        assert!(!should_start_minimized(true, true, true, true));
+        assert!(!should_start_minimized(false, true, true, true));
+        assert!(should_start_minimized(true, false, false, false));
+        assert!(should_start_minimized(false, true, true, false));
+        assert!(!should_start_minimized(false, true, false, false));
+        assert!(!should_start_minimized(false, false, false, false));
+    }
+
+    #[test]
+    fn restore_grace_skips_geom_save_only_within_1_2_seconds() {
+        assert!(super::ui::should_skip_geom_save_during_restore(
+            true,
+            false,
+            std::time::Duration::from_millis(10)
+        ));
+        assert!(!super::ui::should_skip_geom_save_during_restore(
+            true,
+            false,
+            std::time::Duration::from_millis(1200)
+        ));
+        assert!(!super::ui::should_skip_geom_save_during_restore(
+            true,
+            true,
+            std::time::Duration::from_millis(10)
+        ));
     }
 }

@@ -1329,6 +1329,9 @@ pub fn send_friend_req_now(
 ) {
     let (logged_in, sess_gen) = {
         let s = store.read(cx);
+        if crate::app::chat_actions::is_self_uid(&s.my_uid, &uid) {
+            return;
+        }
         (s.logged_in, s.session_gen)
     };
     if !logged_in {

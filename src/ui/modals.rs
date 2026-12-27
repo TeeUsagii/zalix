@@ -109,6 +109,7 @@ pub struct GlobalModalsView {
     forward_scope: usize,
     forward_picked: Vec<String>,
     forward_last_key: String,
+    forward_last_ids: Vec<(String, String)>,
     forward_list_state: ListState,
     forward_list_key: (usize, usize, String),
     last_lang: Lang,
@@ -264,9 +265,10 @@ impl GlobalModalsView {
         }));
         subs.push(cx.observe(&store, |this, store, cx| {
             let s = store.read(cx);
-            if s.forward_for.is_none() && s.forward_batch.is_none() && s.forward_media.is_none() {
+            if s.forward_msgs().is_empty() && s.forward_media.is_none() {
                 this.forward_picked.clear();
                 this.forward_last_key.clear();
+                this.forward_last_ids.clear();
                 this.forward_search_query.clear();
                 this.forward_scope = 0;
                 this.forward_list_key = (0, 0, String::new());
@@ -495,6 +497,7 @@ impl GlobalModalsView {
             forward_scope: 0,
             forward_picked: Vec::new(),
             forward_last_key: String::new(),
+            forward_last_ids: Vec::new(),
             forward_list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             forward_list_key: (0, 0, String::new()),
             last_lang: lang,
@@ -730,20 +733,40 @@ impl GlobalModalsView {
         let key = if let Some(ref m) = forward_media {
             format!("media:{}:{}:{}:{}", m.thread_id, m.msg_id, m.cli_id, m.url)
         } else {
-            format!("{:?}", msgs.iter().map(|m| &m.id).collect::<Vec<_>>())
+            format!(
+                "{:?}",
+                msgs.iter().map(|m| (&m.id, &m.cli_id)).collect::<Vec<_>>()
+            )
+        };
+        let cur_ids: Vec<(String, String)> = if forward_media.is_none() {
+            msgs.iter().map(|m| (m.id.clone(), m.cli_id.clone())).collect()
+        } else {
+            Vec::new()
         };
         if self.forward_last_key != key {
+            // Batch bị co hẹp do tin bị thu hồi/xoá realtime (`drop_forward_msgs`):
+            // danh sách mới là tập con khác rỗng khác tập trước → giữ lựa chọn/ghi chú.
+            let is_subset_shrink = forward_media.is_none()
+                && !cur_ids.is_empty()
+                && !self.forward_last_ids.is_empty()
+                && cur_ids.len() < self.forward_last_ids.len()
+                && cur_ids.iter().all(|x| self.forward_last_ids.contains(x));
             self.forward_last_key = key;
-            self.forward_picked.clear();
-            self.forward_search_query.clear();
-            self.forward_scope = 0;
-            self.forward_list_key = (0, 0, String::new());
-            let search_in = self.forward_search_input.clone();
-            let note_in = self.forward_note_input.clone();
-            cx.defer_in(window, move |_, window, cx| {
-                search_in.update(cx, |inp, cx| inp.set_value("", window, cx));
-                note_in.update(cx, |inp, cx| inp.set_value("", window, cx));
-            });
+            self.forward_last_ids = cur_ids;
+            if !is_subset_shrink {
+                self.forward_picked.clear();
+                self.forward_search_query.clear();
+                self.forward_scope = 0;
+                self.forward_list_key = (0, 0, String::new());
+                let search_in = self.forward_search_input.clone();
+                let note_in = self.forward_note_input.clone();
+                cx.defer_in(window, move |_, window, cx| {
+                    search_in.update(cx, |inp, cx| inp.set_value("", window, cx));
+                    note_in.update(cx, |inp, cx| inp.set_value("", window, cx));
+                });
+            }
+        } else if forward_media.is_none() {
+            self.forward_last_ids = cur_ids;
         }
 
         let q = self.forward_search_query.trim().to_lowercase();
@@ -4384,6 +4407,7 @@ impl GlobalModalsView {
                                     && (!has_url || preview.body.trim() != preview.url.trim()),
                                 |el| {
                                     el.child(crate::ui::common::render_rich_text(
+                                        &self.store,
                                         &preview.body,
                                         13.5,
                                         pal.text,

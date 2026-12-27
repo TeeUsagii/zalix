@@ -1823,8 +1823,8 @@ impl SidebarView {
             let filter_btn = div()
                 .id("side-filter-toggle")
                 .h(px(28.0))
+                .min_w(px(28.0))
                 .max_w(px(124.0))
-                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap(px(4.0))
@@ -1916,6 +1916,7 @@ impl SidebarView {
             let mut tabs_row = div()
                 .w_full()
                 .flex()
+                .overflow_hidden()
                 .items_center()
                 .gap(px(3.0))
                 .child(tab_prior)
@@ -2683,16 +2684,17 @@ impl SidebarView {
                             .hover(move |s| s.bg(pal.surface3))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
-                                st_card.update(cx, |s, cx| {
-                                    s.person_card = Some(api::GroupMember {
+                                social_actions::open_person_card(
+                                    st_card.clone(),
+                                    api::GroupMember {
                                         uid: uid_card.clone(),
                                         global: String::new(),
                                         name: name_card.clone(),
                                         avatar: av_card.clone(),
                                         admin: false,
-                                    });
-                                    cx.notify();
-                                });
+                                    },
+                                    cx,
+                                );
                             })
                             .child(av)
                             .child(
@@ -2750,16 +2752,17 @@ impl SidebarView {
                                                     cx,
                                                 );
                                             } else {
-                                                st_card_btn.update(cx, |s, cx| {
-                                                    s.person_card = Some(api::GroupMember {
+                                                social_actions::open_person_card(
+                                                    st_card_btn.clone(),
+                                                    api::GroupMember {
                                                         uid: uid_chat.clone(),
                                                         global: String::new(),
                                                         name: name_chat.clone(),
                                                         avatar: av_chat.clone(),
                                                         admin: false,
-                                                    });
-                                                    cx.notify();
-                                                });
+                                                    },
+                                                    cx,
+                                                );
                                             }
                                             return;
                                         }

@@ -2620,7 +2620,8 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                     let before = s.messages.len();
                     s.messages
                         .retain(|m| !(gone.contains(&m.id) || gone.contains(&m.cli_id)));
-                    s.drop_forward_msgs(|m| gone.contains(&m.id) || gone.contains(&m.cli_id));
+                    let dropped_fwd =
+                        s.drop_forward_msgs(|m| gone.contains(&m.id) || gone.contains(&m.cli_id));
                     if s.messages.len() != before {
                         // Vô hiệu các chỉ số `usize` phụ thuộc vị trí trong `s.messages` để tránh thao tác nhầm tin liền kề.
                         s.selected_msgs.clear();
@@ -2650,6 +2651,8 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                                 sync_thread_preview_in_store(s, &tid_sync, &preview, prev.ts);
                             }
                         }
+                        cx.notify();
+                    } else if dropped_fwd {
                         cx.notify();
                     }
                 });
@@ -2697,7 +2700,8 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                     let recalled_label =
                         i18n::t(lang, "Tin nhắn đã được thu hồi", "Message recalled").to_string();
                     let mut changed = false;
-                    s.drop_forward_msgs(|m| gone.contains(&m.id) || gone.contains(&m.cli_id));
+                    let dropped_fwd =
+                        s.drop_forward_msgs(|m| gone.contains(&m.id) || gone.contains(&m.cli_id));
                     for m in s.messages.iter_mut() {
                         if gone.contains(&m.id) || gone.contains(&m.cli_id) {
                             if m.kind != "chat.undo" {
@@ -2735,6 +2739,8 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                         {
                             sync_thread_preview_in_store(s, &tid, &preview, ts);
                         }
+                        cx.notify();
+                    } else if dropped_fwd {
                         cx.notify();
                     }
                     changed

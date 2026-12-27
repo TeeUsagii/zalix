@@ -295,9 +295,22 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             let opened = st_me.update(cx, |s, cx| {
+                // Click-outside vừa đóng popover trong cùng cú bấm: giữ đóng
+                // thay vì toggle mở lại ngay (khớp `mobile_dock.rs`).
+                if !s.avatar_menu_open
+                    && s.avatar_menu_closed_at
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(260))
+                {
+                    s.avatar_menu_closed_at = None;
+                    cx.notify();
+                    return false;
+                }
                 let next = !s.avatar_menu_open;
                 s.close_popovers();
                 s.avatar_menu_open = next;
+                if next {
+                    s.avatar_menu_closed_at = None;
+                }
                 cx.notify();
                 next
             });
@@ -938,6 +951,7 @@ pub fn render_accounts_menu_section(
                             })
                             .child(icon(IconKind::Trash, 12.0, pal.muted))
                     })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         if !confirming_remove {
@@ -1166,6 +1180,7 @@ pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Opt
         .on_mouse_down_out(move |_, _, cx| {
             st_out.update(cx, |s, cx| {
                 s.avatar_menu_open = false;
+                s.avatar_menu_closed_at = Some(std::time::Instant::now());
                 s.profile_delete_confirm = None;
                 cx.notify();
             });

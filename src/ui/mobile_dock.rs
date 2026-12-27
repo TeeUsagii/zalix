@@ -489,6 +489,9 @@ impl MobileDockView {
         if self.avatar_menu_open {
             self.avatar_menu_open = false;
             self.avatar_closed_at = Some(Instant::now());
+            self.store.update(cx, |s, _| {
+                s.profile_delete_confirm = None;
+            });
             cx.notify();
             true
         } else {
@@ -1384,14 +1387,13 @@ impl Render for MobileDockView {
                         ),
                 )
                 .child(accounts_sec)
+                .child(div().w_full().h(px(1.0)).my(px(4.0)).bg(pal.line_soft))
                 .child(
                     div()
                         .id("mdock-menu-settings")
                         .w_full()
                         .mt(px(4.0))
                         .pt(px(8.0))
-                        .border_t_1()
-                        .border_color(pal.line_soft)
                         .px(px(9.0))
                         .pb(px(8.0))
                         .rounded(px(10.0))

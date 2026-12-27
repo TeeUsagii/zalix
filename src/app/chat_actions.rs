@@ -5058,8 +5058,17 @@ pub fn forward_selected_msgs(store: Entity<AppStore>, cx: &mut App) {
         }
         indices.sort_unstable();
         indices.dedup();
-        s.forward_for = None;
-        s.forward_batch = Some(indices.into_iter().filter_map(|i| msg_at(s, i)).collect());
+        let mut msgs: Vec<api::Message> = indices.into_iter().filter_map(|i| msg_at(s, i)).collect();
+        if msgs.is_empty() {
+            return;
+        }
+        if msgs.len() == 1 {
+            s.forward_for = msgs.pop();
+            s.forward_batch = None;
+        } else {
+            s.forward_for = None;
+            s.forward_batch = Some(msgs);
+        }
         cx.notify();
     });
 }
@@ -6025,6 +6034,9 @@ pub fn forward_many_now(
                         return None;
                     }
                     s.forward_for = None;
+                    s.forward_batch = None;
+                    s.select_mode = false;
+                    s.selected_msgs.clear();
                     s.forward_search.clear();
                     let lang = s.lang();
                     let msg = if used_cloud_fallback {
@@ -6705,7 +6717,10 @@ pub(crate) fn local_msg_matches_filter(
     from_ts: Option<i64>,
 ) -> bool {
     let qt = q.trim();
-    if !qt.is_empty() && !m.text.to_lowercase().contains(&qt.to_lowercase()) {
+    if !qt.is_empty()
+        && !zalo_app::db::fold_vi_diacritics(&m.text)
+            .contains(&zalo_app::db::fold_vi_diacritics(qt))
+    {
         return false;
     }
     if kind != api::ChatSearchKind::All {
@@ -6771,6 +6786,9 @@ fn local_is_placeholder_text(text: &str) -> bool {
 /// bỏ qua placeholder), format `"{sender}: {snippet}"` cắt 88 ký tự (#210).
 fn local_search_context_prev(msgs: &[api::Message], idx: usize) -> String {
     for cand in msgs[..idx.min(msgs.len())].iter().rev() {
+        if matches!(cand.kind.as_str(), "chat.delete" | "chat.undo" | "recall") {
+            continue;
+        }
         if local_is_placeholder_text(&cand.text) {
             continue;
         }
@@ -6805,10 +6823,12 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
         if trimmed.is_empty() && !s.chat_search_has_filters() {
             s.chat_search_hits.clear();
             s.chat_search_idx = 0;
+            s.chat_search_loading = false;
             cx.notify();
             return None;
         }
         let tid = s.active.clone()?;
+        s.chat_search_loading = true;
         let kind = s.chat_search_kind;
         let sender = s.chat_search_sender.clone();
         let time = s.chat_search_time;
@@ -6957,6 +6977,7 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
             } else {
                 None
             };
+            s.chat_search_loading = false;
             s.chat_search_hits = hits;
             s.chat_search_idx = 0;
             cx.notify();
@@ -9629,7 +9650,7 @@ mod wire_chunk_tests {
 
 #[cfg(test)]
 mod search_index_tests {
-    use super::{local_msg_matches_filter, next_search_index};
+    use super::{local_msg_matches_filter, local_search_context_prev, next_search_index};
     use crate::api::{ChatSearchKind, Message};
 
     #[test]
@@ -9719,6 +9740,67 @@ mod search_index_tests {
             "",
             ChatSearchKind::Link,
             Some("222"),
+            None
+        ));
+    }
+
+    #[test]
+    fn local_msg_matches_filter_folds_vietnamese_diacritics_like_sqlite() {
+        let hoa_don = msg("Hóa đơn tháng 12", "webchat", false, "222", 5000);
+        assert!(local_msg_matches_filter(
+            &hoa_don,
+            "hoa don",
+            ChatSearchKind::All,
+            None,
+            None
+        ));
+        let plain = msg("hoa don thang 12", "webchat", false, "222", 5000);
+        assert!(local_msg_matches_filter(
+            &plain,
+            "Hóa Đơn",
+            ChatSearchKind::All,
+            None,
+            None
+        ));
+        assert!(!local_msg_matches_filter(
+            &hoa_don,
+            "hoa hong",
+            ChatSearchKind::All,
+            None,
+            None
+        ));
+    }
+
+    #[test]
+    fn local_search_context_prev_skips_undone_and_recalled() {
+        let msgs = vec![
+            msg("tin đầu thật", "webchat", false, "111", 1000),
+            msg("nội dung đã thu hồi 1", "recall", false, "111", 2000),
+            msg("nội dung đã thu hồi 2", "chat.undo", false, "111", 3000),
+            msg("tin gốc", "webchat", false, "111", 4000),
+        ];
+        assert_eq!(local_search_context_prev(&msgs, 3), "An: tin đầu thật");
+        // Trước tin `recall` (idx=1) vẫn là tin đầu; khi chỉ có tin bị bỏ qua phía trước -> rỗng.
+        assert_eq!(local_search_context_prev(&msgs, 1), "An: tin đầu thật");
+        let only_recalled = vec![
+            msg("đã thu hồi", "chat.undo", false, "111", 1000),
+            msg("tin gốc", "webchat", false, "111", 2000),
+        ];
+        assert_eq!(local_search_context_prev(&only_recalled, 1), "");
+    }
+
+    #[test]
+    fn uppercase_url_classifies_as_link_in_local_filter() {
+        let link = msg("vào HTTPS://ZALO.ME/G/ABC", "webchat", false, "222", 5000);
+        assert_eq!(
+            crate::api::chat_search_kind_of(&link.kind, &link.text),
+            ChatSearchKind::Link
+        );
+        assert!(local_msg_matches_filter(
+            &link,
+            "",
+            ChatSearchKind::Link,
+            None,
             None
         ));
     }
