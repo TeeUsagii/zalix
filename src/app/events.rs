@@ -466,6 +466,16 @@ pub fn handle_event(store: &Entity<AppStore>, ev: &str, payload: Value, cx: &mut
             };
             store.update(cx, |s, cx| s.show_toast(msg, true, cx));
         }
+        "call-bg-fallback" => {
+            store.update(cx, |s, cx| {
+                let msg = i18n::t(
+                    s.lang(),
+                    "Không bật được phông nền, đang dùng camera gốc",
+                    "Background unavailable, using normal camera",
+                );
+                s.show_toast(msg, true, cx);
+            });
+        }
         "group-call-state" => handle_group_call_state(store, payload, cx),
         "group-call-video" => {
             // `ActiveCallWindowView` đã tự poll khung hình live 30-60Hz độc lập;

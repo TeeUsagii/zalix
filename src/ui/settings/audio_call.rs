@@ -195,6 +195,7 @@ pub(super) struct AudioCallState {
     pub(super) bg_model_installed: bool,
     pub(super) bg_model_downloading: bool,
     pub(super) bg_download_gen: u64,
+    pub(super) bg_rollback: Option<(String, String)>,
     pub(super) devices_loaded: bool,
     pub(super) devices_loading: bool,
     pub(super) device_load_gen: u64,
@@ -249,6 +250,7 @@ impl Default for AudioCallState {
             bg_model_installed: false,
             bg_model_downloading: false,
             bg_download_gen: 0,
+            bg_rollback: None,
             devices_loaded: false,
             devices_loading: false,
             device_load_gen: 0,
@@ -334,6 +336,63 @@ impl AudioCallState {
         self.bg_model_downloading = false;
         self.bg_model_installed |= installed;
         installed && self.cam_preview_gen == gen
+    }
+
+    /// Chuyển sang phông nền mới. Trả `true` nếu được lưu xuống đĩa ngay;
+    /// `false` khi cần tách nền mà mô hình chưa cài (chờ `apply_bg_model_finish`).
+    fn select_bg_pending(&mut self, new_mode: &str, new_image: Option<String>) -> bool {
+        let mode = crate::api::WebcamBackground::from_key(new_mode);
+        if !mode.needs_segmentation() {
+            self.bg_download_gen = self.bg_download_gen.wrapping_add(1);
+            self.bg_model_downloading = false;
+            self.bg_rollback = None;
+            self.selected_bg_mode = mode.as_key().to_string();
+            if let Some(image) = new_image {
+                self.selected_bg_image = image;
+            }
+            return true;
+        }
+        if self.bg_model_installed {
+            self.bg_rollback = None;
+            self.selected_bg_mode = mode.as_key().to_string();
+            if let Some(image) = new_image {
+                self.selected_bg_image = image;
+            }
+            return true;
+        }
+        if self.bg_rollback.is_none() {
+            self.bg_rollback = Some((
+                self.selected_bg_mode.clone(),
+                self.selected_bg_image.clone(),
+            ));
+        }
+        self.selected_bg_mode = mode.as_key().to_string();
+        if let Some(image) = new_image {
+            self.selected_bg_image = image;
+        }
+        false
+    }
+
+    /// Kết quả tải mô hình cho lựa chọn đang chờ. Trả `true` nếu commit & lưu;
+    /// `false` khi rollback về chế độ cũ (không lưu).
+    fn apply_bg_model_finish(&mut self, success: bool, err: Option<String>) -> bool {
+        self.bg_model_downloading = false;
+        if success {
+            self.bg_model_installed = true;
+            self.cam_error = None;
+            self.bg_rollback = None;
+            return true;
+        }
+        let (prev_mode, prev_image) = self.bg_rollback.take().unwrap_or_else(|| {
+            (
+                crate::api::WebcamBackground::None.as_key().to_string(),
+                String::new(),
+            )
+        });
+        self.selected_bg_mode = prev_mode;
+        self.selected_bg_image = prev_image;
+        self.cam_error = err;
+        false
     }
 
     /// Dừng mọi kiểm tra âm thanh (loa thử, ghi thử, nghe lại, loopback).
@@ -1235,11 +1294,11 @@ impl SettingsModalView {
                 if view.audio_call.bg_download_gen != gen {
                     return;
                 }
-                view.audio_call.bg_model_downloading = false;
                 match outcome {
                     Ok(_) => {
-                        view.audio_call.bg_model_installed = true;
-                        view.audio_call.cam_error = None;
+                        if view.audio_call.apply_bg_model_finish(true, None) {
+                            view.save_camera_background_bg(cx);
+                        }
                         if view.audio_call.cam_preview_active
                             || view.audio_call.cam_preview_starting
                         {
@@ -1247,7 +1306,7 @@ impl SettingsModalView {
                         }
                     }
                     Err(err) => {
-                        view.audio_call.cam_error = Some(err);
+                        view.audio_call.apply_bg_model_finish(false, Some(err));
                     }
                 }
                 cx.notify();
@@ -1264,13 +1323,17 @@ impl SettingsModalView {
             self.pick_custom_background_image(cx);
             return;
         }
-        self.audio_call.selected_bg_mode = mode.as_key().to_string();
         self.audio_call.cam_error = None;
-        self.save_camera_background_bg(cx);
-        if mode.needs_segmentation() {
+        if self
+            .audio_call
+            .select_bg_pending(mode.as_key(), None)
+        {
+            self.save_camera_background_bg(cx);
+            if self.audio_call.cam_preview_active || self.audio_call.cam_preview_starting {
+                self.restart_cam_preview(cx);
+            }
+        } else {
             self.ensure_bg_model_ready_then_apply(cx);
-        } else if self.audio_call.cam_preview_active || self.audio_call.cam_preview_starting {
-            self.restart_cam_preview(cx);
         }
         cx.notify();
     }
@@ -1299,16 +1362,25 @@ impl SettingsModalView {
             .ok()
             .flatten();
             let _ = this.update(cx, |view, cx| {
-                view.audio_call.selected_bg_image = path_str;
                 if let Some(old) = view.audio_call.bg_custom_thumb.take() {
                     view.audio_call.stale_preview_images.push(old.1);
                 }
                 view.audio_call.bg_custom_thumb = custom_thumb;
-                view.audio_call.selected_bg_mode =
-                    crate::api::WebcamBackground::Custom.as_key().to_string();
                 view.audio_call.cam_error = None;
-                view.save_camera_background_bg(cx);
-                view.ensure_bg_model_ready_then_apply(cx);
+                let should_save = view.audio_call.select_bg_pending(
+                    crate::api::WebcamBackground::Custom.as_key(),
+                    Some(path_str),
+                );
+                if should_save {
+                    view.save_camera_background_bg(cx);
+                    if view.audio_call.cam_preview_active
+                        || view.audio_call.cam_preview_starting
+                    {
+                        view.restart_cam_preview(cx);
+                    }
+                } else {
+                    view.ensure_bg_model_ready_then_apply(cx);
+                }
             });
         })
         .detach();
@@ -3138,6 +3210,52 @@ mod tests {
         assert!(!state.finish_bg_model_install(gen, false));
         assert!(!state.bg_model_installed);
         assert!(state.finish_bg_model_install(gen, true));
+    }
+
+    #[test]
+    fn bg_select_commits_and_saves_when_model_download_succeeds() {
+        let mut state = AudioCallState::default();
+        state.selected_bg_mode = "none".to_string();
+        let blur = crate::api::WebcamBackground::BlurSoft.as_key();
+        assert!(!state.select_bg_pending(blur, None));
+        assert_eq!(state.selected_bg_mode, blur);
+        assert_eq!(
+            state.bg_rollback,
+            Some(("none".to_string(), String::new()))
+        );
+        assert!(state.apply_bg_model_finish(true, None));
+        assert!(state.bg_model_installed);
+        assert_eq!(state.bg_rollback, None);
+        assert_eq!(state.selected_bg_mode, blur);
+    }
+
+    #[test]
+    fn bg_select_rolls_back_without_save_when_model_download_fails() {
+        let mut state = AudioCallState::default();
+        state.selected_bg_mode = "none".to_string();
+        state.selected_bg_image = "old.png".to_string();
+        let blur = crate::api::WebcamBackground::BlurStrong.as_key();
+        assert!(!state.select_bg_pending(blur, None));
+        assert!(!state.apply_bg_model_finish(false, Some("no net".to_string())));
+        assert_eq!(state.selected_bg_mode, "none");
+        assert_eq!(state.selected_bg_image, "old.png");
+        assert_eq!(state.cam_error.as_deref(), Some("no net"));
+        assert_eq!(state.bg_rollback, None);
+    }
+
+    #[test]
+    fn bg_select_none_mid_download_cancels_and_saves_none() {
+        let mut state = AudioCallState::default();
+        state.selected_bg_mode = "none".to_string();
+        let blur = crate::api::WebcamBackground::BlurSoft.as_key();
+        assert!(!state.select_bg_pending(blur, None));
+        state.bg_model_downloading = true;
+        let gen = state.bg_download_gen;
+        assert!(state.select_bg_pending("none", None));
+        assert_eq!(state.selected_bg_mode, "none");
+        assert_eq!(state.bg_download_gen, gen.wrapping_add(1));
+        assert!(!state.bg_model_downloading);
+        assert_eq!(state.bg_rollback, None);
     }
 
     #[test]

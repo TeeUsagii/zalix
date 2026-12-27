@@ -695,8 +695,18 @@ pub fn start_capture_with_preview(
         let filter = zalo_media::video::WebcamFilter::from_key(&filter_key);
         let bg_cfg = webcam_bg_config_for(&core.data_dir, &bg_key, &bg_img);
         eprintln!("[call] mở camera màu độ trễ thấp: {device} (640x480 @{fps}fps, filter={filter_key}, mirror={mirror}, bg={bg_key})");
-        let capture = match VideoCapture::start_realtime_with_effects(&device, 640, 480, fps, filter, mirror, bg_cfg) {
-            Ok(c) => c,
+        let capture = match VideoCapture::start_realtime_with_effects_report(&device, 640, 480, fps, filter, mirror, bg_cfg) {
+            Ok((c, Some(reason))) => {
+                core.emit(
+                    "call-bg-fallback",
+                    json!({
+                        "reason": reason,
+                        "mode": bg_key,
+                    }),
+                );
+                c
+            }
+            Ok((c, None)) => c,
             Err(e) => {
                 eprintln!("[call] không mở được camera {device}: {e}");
                 drop(cam_lease);
@@ -885,8 +895,18 @@ pub fn start_capture_to_with_preview(
         let filter = zalo_media::video::WebcamFilter::from_key(&filter_key);
         let bg_cfg = webcam_bg_config_for(&core.data_dir, &bg_key, &bg_img);
         eprintln!("[group] mở camera màu độ trễ thấp: {device} (640x480 @{fps}fps, filter={filter_key}, mirror={mirror}, bg={bg_key})");
-        let capture = match VideoCapture::start_realtime_with_effects(&device, 640, 480, fps, filter, mirror, bg_cfg) {
-            Ok(c) => c,
+        let capture = match VideoCapture::start_realtime_with_effects_report(&device, 640, 480, fps, filter, mirror, bg_cfg) {
+            Ok((c, Some(reason))) => {
+                core.emit(
+                    "call-bg-fallback",
+                    json!({
+                        "reason": reason,
+                        "mode": bg_key,
+                    }),
+                );
+                c
+            }
+            Ok((c, None)) => c,
             Err(e) => {
                 eprintln!("[group] không mở được camera {device}: {e}");
                 drop(cam_lease);
