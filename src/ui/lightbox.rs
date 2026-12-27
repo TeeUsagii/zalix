@@ -134,7 +134,6 @@ pub struct LightboxView {
     video_url: String,
     video_tick_running: bool,
     video_fullscreen: bool,
-    close_reclaim_seq: u64,
     cached_matched_msg_idx: Option<(String, Option<usize>)>,
     /// Ô nhập trả lời nhanh ngay trong lightbox (dùng chung luồng quote/gửi với khung chat).
     /// Composer thật dùng chung với khung chat chính (quote bar + ô nhập + nút gửi giống 100%).
@@ -190,6 +189,15 @@ pub struct LightboxView {
 impl Focusable for LightboxView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+impl Drop for LightboxView {
+    fn drop(&mut self) {
+        self.stop_video();
+        if let Some(img) = self.ocr_current_arc.take() {
+            media_cache::queue_drop_image(img);
+        }
     }
 }
 
@@ -251,7 +259,6 @@ impl LightboxView {
                 if was {
                     media_cache::release_after_lightbox();
                     let _ = media_cache::flush_dropped_images(cx);
-                    this.schedule_post_close_reclaim(cx);
                 }
             } else {
                 // Realtime: mỗi khi hội thoại của ảnh có tin mới / đổi preview thì nạp lại
@@ -422,7 +429,6 @@ impl LightboxView {
             video_url: String::new(),
             video_tick_running: false,
             video_fullscreen: false,
-            close_reclaim_seq: 0,
             cached_matched_msg_idx: None,
             composer: None,
             picker: None,
@@ -461,39 +467,6 @@ impl LightboxView {
             edge_bottom_h: 0.0,
             _subs: vec![sub, bounds_sub, ocr_sub],
         }
-    }
-
-    /// Xả RAM/VRAM 2 nhịp trễ sau khi đóng Lightbox:
-    /// - Nhịp 1 (~140ms): sau khi GPUI vẽ xong khung không còn Lightbox (`finish_frame` đã xoá texture
-    ///   khỏi `WgpuAtlas`), luồng `wgpu-atlas-reclaim` đã poll GPU và `ffmpeg` đã thoát + thả `scratch`.
-    /// - Nhịp 2 (+400ms): quét nốt phần driver/allocator hoàn trả muộn để đưa RSS về mức nền.
-    fn schedule_post_close_reclaim(&mut self, cx: &mut Context<Self>) {
-        self.close_reclaim_seq = self.close_reclaim_seq.wrapping_add(1);
-        let my_seq = self.close_reclaim_seq;
-        cx.spawn(async move |this, cx| {
-            for delay_ms in [140u64, 400u64] {
-                cx.background_executor()
-                    .timer(Duration::from_millis(delay_ms))
-                    .await;
-                let keep_going = this
-                    .update(cx, |view, cx| {
-                        if view.close_reclaim_seq != my_seq
-                            || view.was_open
-                            || view.store.read(cx).lightbox.is_some()
-                        {
-                            return false;
-                        }
-                        let _ = media_cache::flush_dropped_images(cx);
-                        media_cache::purge_allocator_memory();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     fn stop_video(&mut self) {
@@ -681,7 +654,6 @@ impl LightboxView {
         });
         media_cache::release_after_lightbox();
         let _ = media_cache::flush_dropped_images(cx);
-        self.schedule_post_close_reclaim(cx);
     }
 
     /// Đóng khung chat trả lời đang hiển thị (xoá reply + nháp), giữ nguyên panel phản hồi.

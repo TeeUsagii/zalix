@@ -205,6 +205,55 @@ struct ScreenshotWinSlot {
     session_id: u64,
 }
 
+static LIGHTBOX_CLOSE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Thu hồi RAM/VRAM sau khi Lightbox đóng ở cấp App (sống sót cả khi
+/// `LightboxView` overlay đã bị drop khỏi `RootShell`): hẹn 150ms + 500ms xả
+/// HD/media + flush GPU atlas + `mi_collect(true)` ngay trên luồng UI, rồi purge
+/// mọi pool ở nền; hẹn 30s xả tiếp cache OCR nếu Lightbox vẫn đóng. Mỗi lần đóng
+/// mới tăng `LIGHTBOX_CLOSE_SEQ` để các nhịp hẹn cũ tự hủy.
+fn schedule_lightbox_close_reclaim(store: Entity<app::AppStore>, cx: &mut App) {
+    use std::sync::atomic::Ordering;
+    let seq = LIGHTBOX_CLOSE_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        for delay_ms in [150u64, 500u64] {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(delay_ms))
+                .await;
+            let _ = cx.update(|cx| {
+                if LIGHTBOX_CLOSE_SEQ.load(Ordering::Acquire) == seq
+                    && store.read(cx).lightbox.is_none()
+                {
+                    app::media_cache::release_after_lightbox();
+                    let _ = app::media_cache::flush_dropped_images(cx);
+                    app::media_cache::collect_current_thread_force();
+                    app::spawn_bg(async {
+                        app::media_cache::purge_allocator_all_pools_async().await;
+                    });
+                }
+            });
+        }
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(30))
+            .await;
+        let _ = cx.update(|cx| {
+            if LIGHTBOX_CLOSE_SEQ.load(Ordering::Acquire) == seq
+                && store.read(cx).lightbox.is_none()
+            {
+                app::spawn_bg(async {
+                    let _ = tokio::task::spawn_blocking(|| {
+                        system::ocr::clear_runtime_cache();
+                        app::media_cache::purge_allocator_memory();
+                    })
+                    .await;
+                    app::media_cache::purge_allocator_all_pools_async().await;
+                });
+            }
+        });
+    })
+    .detach();
+}
+
 /// Mở cửa sổ lightbox riêng (ảnh/video toàn cảnh như Zalo Web) và đồng bộ vòng đời
 /// theo `store.lightbox`: mở khi có lightbox, đóng + lưu hình học khi đóng.
 fn sync_lightbox_window(
@@ -325,6 +374,7 @@ fn sync_lightbox_window(
                     s.lightbox_in_window = false;
                     cx.notify();
                 });
+                schedule_lightbox_close_reclaim(store_close.clone(), cx);
                 true
             });
             let view =
@@ -414,17 +464,23 @@ fn sync_lightbox_window(
             s.expect_maximized = false;
             (handle, expect, opened)
         };
+        let was_in_window = store.read(cx).lightbox_in_window;
         if let Some(h) = handle {
             let _ = h.update(cx, |_, window, _| {
                 save_lightbox_bounds_guarded(window, expect_max, opened_at);
                 window.remove_window();
             });
         }
-        if store.read(cx).lightbox_in_window {
+        if was_in_window {
             store.update(cx, |s, cx| {
                 s.lightbox_in_window = false;
                 cx.notify();
             });
+        }
+        // Chỉ hẹn thu hồi ở chuyển đổi đóng thật (đang có cửa sổ riêng hoặc ảnh
+        // đang sống trong cửa sổ), tránh observer bắn lại mỗi lần store đổi.
+        if was_in_window || opened_at.is_some() {
+            schedule_lightbox_close_reclaim(store.clone(), cx);
         }
     }
 }
@@ -785,6 +841,8 @@ fn configure_safe_stdio_log_windows() {
 }
 
 fn main() {
+    // Cấu hình mimalloc (tắt THP dự phòng + purge_delay 50ms) trước mọi runtime/thread.
+    app::media_cache::configure_allocator_options();
     // Khởi tạo hồ sơ cô lập (`--profile <id>`, tối đa 3 hồ sơ) NGAY TỪ ĐẦU trước khi mở log,
     // single-instance, OS Keyring hay SQLCipher DB để đảm bảo cô lập tuyệt đối 100%.
     if let Err(err) = system::profiles::init_from_cli_args() {
@@ -824,7 +882,7 @@ fn main() {
     // Trên Windows GUI (`windows_subsystem = "windows"`), ghi trực tiếp vào `<data_dir>/app.log`
     // quay vòng 2 MB (trừ khi đặt `ZALUX_STDERR=1`) để dễ chẩn đoán sự cố mà không cần cửa sổ console.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,zbus=warn,ksni=warn"));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,zbus=warn,ksni=warn,tract_core=warn,tract_onnx=warn,tract_hir=warn"));
     #[cfg(target_os = "windows")]
     {
         let use_file = std::env::var("ZALUX_STDERR").ok().as_deref() != Some("1")
@@ -1163,6 +1221,18 @@ fn main() {
                 app::AppEvent::FocusMainWindow
                 | app::AppEvent::TrayUnavailable
                 | app::AppEvent::LoggedInChanged(false) => {
+                    // Mở lại cửa sổ chính từ tray khi trước đó không còn cửa sổ nào:
+                    // đồng bộ hội thoại 1 lần ngay (bù cho nhịp 45s đã bỏ qua lúc ẩn).
+                    if matches!(ev, app::AppEvent::FocusMainWindow)
+                        && cx.windows().is_empty()
+                        && store.read(cx).logged_in
+                    {
+                        let store_sync = store.clone();
+                        cx.spawn(async move |cx: &mut AsyncApp| {
+                            app::chat_actions::load_threads_async(store_sync, cx).await;
+                        })
+                        .detach();
+                    }
                     let existing = *main_win_sub.borrow();
                     if system::is_quitting() || *reopening_sub.borrow() {
                         return;
@@ -1528,6 +1598,20 @@ fn main() {
         // Khởi chạy event pump WS/Sync/Call/System + refresh định kỳ + kiểm tra cập nhật nền + khôi phục phiên.
         app::events::start_event_pump(store.clone(), cx);
         app::events::start_periodic_refresh(store.clone(), cx);
+        // App-level drain nhẹ mỗi 15s: chỉ khi còn ảnh chờ xả GPU atlas (ví dụ cửa
+        // sổ bị thu nhỏ xuống taskbar nên `render()` ngừng chạy) mới flush; queue
+        // rỗng thì 0 việc. Task này không giữ cửa sổ nào sống cả.
+        cx.spawn(async move |cx: &mut AsyncApp| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(15))
+                .await;
+            let _ = cx.update(|cx| {
+                if app::media_cache::has_pending_drops() {
+                    let _ = app::media_cache::flush_dropped_images(cx);
+                }
+            });
+        })
+        .detach();
         app::updater_actions::start_background_update_check(store.clone(), cx);
         ui::app_lock::start(store.clone(), cx);
 
@@ -1573,7 +1657,8 @@ fn main() {
                     }
                 } else if cx.windows().is_empty() {
                     // Đang thu gọn xuống khay hệ thống: đợi 45s nếu người dùng chưa mở lại thì mới
-                    // thu gọn RAM có chọn lọc (giữ avatar + emoji + ảnh màn hình gần nhất để mở lại 0ms).
+                    // thu gọn RAM toàn diện (store/cache lạnh/media/OCR/DB/allocator).
+                    let store_trim = store_closed.clone();
                     cx.spawn(async move |cx: &mut AsyncApp| {
                         cx.background_executor()
                             .timer(std::time::Duration::from_secs(45))
@@ -1581,8 +1666,10 @@ fn main() {
                         let should_shrink = cx
                             .update(|cx| {
                                 if cx.windows().is_empty() && !system::is_quitting() {
+                                    store_trim.update(cx, |s, _cx| s.trim_for_tray());
                                     app::media_cache::trim_for_tray();
                                     let dropped = app::media_cache::flush_dropped_images(cx);
+                                    app::media_cache::collect_current_thread_force();
                                     Some(dropped)
                                 } else {
                                     None
@@ -1591,10 +1678,13 @@ fn main() {
                         if let Some(dropped) = should_shrink {
                             let _ = app::spawn_bg(async move {
                                 let _ = tokio::task::spawn_blocking(|| {
+                                    system::ocr::clear_runtime_cache();
+                                    api::trim_cold_caches_for_tray();
                                     api::shrink_db_memory();
                                     app::media_cache::purge_allocator_memory();
                                 })
                                 .await;
+                                app::media_cache::purge_allocator_all_pools_async().await;
                             })
                             .await;
                             tracing::info!(

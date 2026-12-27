@@ -153,6 +153,7 @@ impl SystemManager {
             .await;
         });
         dock_badge::ensure_publisher();
+        dock_badge::notify_unread_changed();
     }
 
     pub fn tray_available() -> bool {

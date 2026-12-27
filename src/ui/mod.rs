@@ -160,7 +160,7 @@ pub struct RootShell {
     settings_modal: Entity<settings::SettingsModalView>,
     storage_modal: Entity<storage_modal::StorageModalView>,
     contact_manager: Entity<contact_manager::ContactManagerModalView>,
-    lightbox: Entity<lightbox::LightboxView>,
+    lightbox: Option<Entity<lightbox::LightboxView>>,
     modals: Entity<modals::GlobalModalsView>,
     mobile_dock: Entity<mobile_dock::MobileDockView>,
     mobile_view: u8,
@@ -245,7 +245,7 @@ impl RootShell {
             cx.new(|cx| storage_modal::StorageModalView::new(store.clone(), window, cx));
         let contact_manager =
             cx.new(|cx| contact_manager::ContactManagerModalView::new(store.clone(), window, cx));
-        let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), window, cx, false));
+        let lightbox = None;
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
         let mobile_dock = cx.new(|cx| mobile_dock::MobileDockView::new(store.clone(), cx));
 
@@ -2799,7 +2799,18 @@ impl Render for RootShell {
         // --- Lightbox ảnh/video toàn màn hình (deferred 55: nổi trên PersonCard 45 & chat 8,
         // đồng thời vẫn cho phép popup cảm xúc & chi tiết cảm xúc chung ở tầng 65 nổi phía trên) ---
         if lightbox_open {
-            root = root.child(gpui::deferred(lightbox::render_lightbox(&self.lightbox)).with_priority(55));
+            if self.lightbox.is_none() {
+                let store_lb = self.store.clone();
+                self.lightbox = Some(
+                    cx.new(|cx| lightbox::LightboxView::new(store_lb, window, cx, false)),
+                );
+            }
+            if let Some(lb) = self.lightbox.as_ref() {
+                root = root.child(gpui::deferred(lightbox::render_lightbox(lb)).with_priority(55));
+            }
+        } else {
+            // Giải phóng hoàn toàn entity Lightbox overlay (kèm observer) khi không mở.
+            self.lightbox = None;
         }
 
         if let Some(dialog) = wallpaper::render(&self.store, pal, lang, cx) {

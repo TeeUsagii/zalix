@@ -109,6 +109,18 @@ fn render_react_glyph(
 
 static REACT_FILTER: OnceLock<Mutex<Option<(usize, String)>>> = OnceLock::new();
 static REACT_PROFILES: OnceLock<Mutex<HashMap<String, api::UserMini>>> = OnceLock::new();
+/// Trần hồ sơ người thả cảm xúc trong RAM (Wave A).
+const REACT_PROFILES_CAP: usize = 512;
+
+/// Xóa toàn bộ hồ sơ người thả đã cache (gọi khi thu gọn tray / đăng xuất).
+pub fn clear_react_profiles() {
+    if let Ok(mut map) = REACT_PROFILES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        map.clear();
+    }
+}
 static REACT_LAST_FETCH: OnceLock<Mutex<String>> = OnceLock::new();
 
 fn get_react_filter(msg_idx: usize) -> String {
@@ -2953,6 +2965,12 @@ pub fn render_reaction_detail(
                                 map.insert(k, v);
                                 changed = true;
                             }
+                        }
+                        while map.len() > REACT_PROFILES_CAP {
+                            let Some(oldest) = map.keys().next().cloned() else {
+                                break;
+                            };
+                            map.remove(&oldest);
                         }
                     }
                     if changed {

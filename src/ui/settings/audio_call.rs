@@ -324,7 +324,9 @@ impl AudioCallState {
         self.cam_preview_starting = false;
         self.cam_frame_seq = 0;
         if let Some(img) = self.cam_render_image.take() {
-            self.stale_preview_images.push(img);
+            // Đẩy thẳng vào hàng đợi xả GPU atlas: `stale_preview_images` chỉ được
+            // `flush_stale_images` xả khi SettingsModalView còn render, dễ kẹt texture.
+            crate::app::media_cache::queue_drop_image(img);
         }
         if let Some(preview) = self.cam_preview.take() {
             // Giải phóng ffmpeg/V4L2 (tắt đèn LED) ở nền, không chặn luồng UI.
@@ -418,14 +420,15 @@ impl AudioCallState {
         self.live_loopback_starting = false;
     }
 
-    /// Đưa toàn bộ thumbnail phông nền vào hàng đợi xả GPU atlas khi đóng Cài đặt
-    /// để `flush_stale_images(window)` giải phóng sạch texture trên cửa sổ.
+    /// Đưa toàn bộ thumbnail phông nền vào hàng đợi xả GPU atlas khi đóng Cài đặt;
+    /// `RootShell::render` xả khỏi `WgpuAtlas` ngay ở frame kế tiếp kể cả khi
+    /// `SettingsModalView::render()` đã ngừng chạy.
     pub(super) fn release_bg_thumbs(&mut self) {
         for (_, img) in self.bg_preset_thumbs.drain() {
-            self.stale_preview_images.push(img);
+            crate::app::media_cache::queue_drop_image(img);
         }
         if let Some((_, img)) = self.bg_custom_thumb.take() {
-            self.stale_preview_images.push(img);
+            crate::app::media_cache::queue_drop_image(img);
         }
         self.devices_loaded = false;
     }

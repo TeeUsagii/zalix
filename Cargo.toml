@@ -18,7 +18,7 @@ authors = ["Zalux Contributors"]
 repository = "https://github.com/todo-laterx/zalux-r"
 
 [dependencies]
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui-component = { version = "0.13.0", default-features = false, features = ["gpui-pre"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
@@ -50,7 +50,7 @@ ab_glyph = "0.2"
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["wayland", "x11"] }
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 zbus = { version = "6", default-features = false, features = ["proxy", "default-rt"] }
-ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }
 x11rb = { version = "0.13", features = ["randr"] }
 # Nâng cửa sổ bằng activation token của notification (`xdg_activation_v1`) trên chính
 # kết nối Wayland của GPUI — cùng phiên bản/feature GPUI đang dùng, không thêm crate mới.

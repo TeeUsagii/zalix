@@ -642,13 +642,13 @@ fn open_connection_at_with_timeout(
         }
     }
 
-    // Tối ưu tốc độ đọc/ghi đồng thời + giữ page B-tree đã giải mã SQLCipher nóng trong RAM (24 MiB):
+    // Tối ưu tốc độ đọc/ghi đồng thời + giữ page B-tree đã giải mã SQLCipher nóng trong RAM (12 MiB):
     let _ = conn.execute_batch(&format!(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA wal_autocheckpoint = 1000;
          PRAGMA temp_store = MEMORY;
-         PRAGMA cache_size = -24000;
+         PRAGMA cache_size = -12000;
          PRAGMA mmap_size = 0;
          PRAGMA busy_timeout = {busy_ms};"
     ));
@@ -2696,9 +2696,9 @@ impl Db {
         let trashed_hidden = load_trashed_or_hidden_from_conn(&conn);
         let fts_ready = load_fts_ready_from_conn(&conn);
         let partial_idx_ready = load_partial_idx_ready_from_conn(&conn);
-        let rc = open_read_connection_at(&path, db_key_hex, 12000);
-        let bg_rc = open_read_connection_at(&path, db_key_hex, 4000);
-        let sc = open_read_connection_at(&path, db_key_hex, 8000);
+        let rc = open_read_connection_at(&path, db_key_hex, 8000);
+        let bg_rc = open_read_connection_at(&path, db_key_hex, 2000);
+        let sc = open_read_connection_at(&path, db_key_hex, 4000);
         let handles = collect_interrupt_handles(&conn, rc.as_ref(), bg_rc.as_ref(), sc.as_ref());
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -2774,9 +2774,9 @@ impl Db {
         let trashed_hidden = load_trashed_or_hidden_from_conn(&conn);
         let fts_ready = load_fts_ready_from_conn(&conn);
         let partial_idx_ready = load_partial_idx_ready_from_conn(&conn);
-        let rc = open_read_connection_at(&path, db_key.as_deref(), 12000);
-        let bg_rc = open_read_connection_at(&path, db_key.as_deref(), 4000);
-        let sc = open_read_connection_at(&path, db_key.as_deref(), 8000);
+        let rc = open_read_connection_at(&path, db_key.as_deref(), 8000);
+        let bg_rc = open_read_connection_at(&path, db_key.as_deref(), 2000);
+        let sc = open_read_connection_at(&path, db_key.as_deref(), 4000);
         let handles = collect_interrupt_handles(&conn, rc.as_ref(), bg_rc.as_ref(), sc.as_ref());
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -2935,9 +2935,9 @@ impl Db {
         let trashed_hidden = load_trashed_or_hidden_from_conn(&new_conn);
         let fts_ready = load_fts_ready_from_conn(&new_conn);
         let partial_idx_ready = load_partial_idx_ready_from_conn(&new_conn);
-        let new_rc = open_read_connection_at(&path, db_key.as_deref(), 12000);
-        let new_bg = open_read_connection_at(&path, db_key.as_deref(), 4000);
-        let new_sc = open_read_connection_at(&path, db_key.as_deref(), 8000);
+        let new_rc = open_read_connection_at(&path, db_key.as_deref(), 8000);
+        let new_bg = open_read_connection_at(&path, db_key.as_deref(), 2000);
+        let new_sc = open_read_connection_at(&path, db_key.as_deref(), 4000);
         let new_handles =
             collect_interrupt_handles(&new_conn, new_rc.as_ref(), new_bg.as_ref(), new_sc.as_ref());
         *guard = new_conn;

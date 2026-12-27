@@ -2958,6 +2958,26 @@ pub fn clear_all_caches() {
     if let Ok(mut g) = send2me_id_cache().lock() {
         *g = None;
     }
+    if let Ok(mut map) = user_global_links().lock() {
+        map.clear();
+    }
+    if let Ok(mut cache) = noto_extra_cells_cache().lock() {
+        cache.clear();
+    }
+    crate::ui::menu::clear_react_profiles();
+}
+
+/// Thu gọn cache lạnh khi ẩn xuống khay hệ thống: xóa trang lịch sử cũ + cache
+/// media theo hội thoại và thả decoded `EMOJI_SHEET`/`NOTO_EXTRA_SHEET` khỏi RAM
+/// (lần sau cần sẽ tự nạp lại từ đĩa). Giữ nguyên cache hội thoại đang mở.
+pub fn trim_cold_caches_for_tray() {
+    if let Ok(mut map) = older_page_cache().lock() {
+        map.clear();
+    }
+    if let Ok(mut map) = thread_media_cache().lock() {
+        map.clear();
+    }
+    drop_emoji_sheet();
 }
 
 /// Số tin nhắn nạp mỗi trang khi cuộn lên xem lịch sử cũ (`history_before` / `prewarm_older`).

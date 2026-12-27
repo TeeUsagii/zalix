@@ -2877,6 +2877,10 @@ pub fn update_group_info_now(
     }
     let edit_gen = {
         if let Ok(mut m) = group_edit_gen_map().lock() {
+            // Chốt dọn để bộ đếm theo gói không tăng đơn điệu vô hạn trong phiên dài.
+            if m.len() > 256 {
+                m.clear();
+            }
             let e = m.entry(gid.clone()).or_insert(0);
             *e = e.wrapping_add(1).max(1);
             *e

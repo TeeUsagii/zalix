@@ -8580,6 +8580,7 @@ fn resolve_effective_sound_file(
 
 impl Drop for SettingsModalView {
     fn drop(&mut self) {
+        self.audio_call.release_bg_thumbs();
         self.audio_call.stop_all_tests();
     }
 }

@@ -132,14 +132,36 @@ pub fn start_event_pump(store: Entity<AppStore>, cx: &mut App) {
 }
 
 /// Khởi động vòng làm mới hội thoại định kỳ 45s khi đã đăng nhập.
+/// Khi cửa sổ chính đã thu xuống khay (`cx.windows()` rỗng) thì bỏ qua nhịp
+/// thường — WebSocket đã cập nhật tin mới/unread realtime — và chỉ chạy dự
+/// phòng mỗi 15 phút (20 nhịp); mở lại cửa sổ từ tray sẽ đồng bộ ngay 1 lần.
 pub fn start_periodic_refresh(store: Entity<AppStore>, cx: &mut App) {
-    cx.spawn(async move |cx: &mut AsyncApp| loop {
-        cx.background_executor()
-            .timer(Duration::from_secs(45))
-            .await;
-        let logged_in = cx.update(|cx| store.read(cx).logged_in);
-        if logged_in {
-            load_threads_async(store.clone(), cx).await;
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut hidden_ticks: u32 = 0;
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(45))
+                .await;
+            let (logged_in, has_window) = cx.update(|cx| {
+                (
+                    store.read(cx).logged_in,
+                    !cx.windows().is_empty(),
+                )
+            });
+            if !logged_in {
+                hidden_ticks = 0;
+                continue;
+            }
+            if has_window {
+                hidden_ticks = 0;
+                load_threads_async(store.clone(), cx).await;
+            } else {
+                hidden_ticks += 1;
+                if hidden_ticks >= 20 {
+                    hidden_ticks = 0;
+                    load_threads_async(store.clone(), cx).await;
+                }
+            }
         }
     })
     .detach();

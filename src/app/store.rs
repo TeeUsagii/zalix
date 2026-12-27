@@ -1064,6 +1064,25 @@ impl AppStore {
         }
     }
 
+    /// Thu gọn RAM khi ẩn xuống khay hệ thống: xả `wallpaper.thread_cache`, giữ
+    /// đúng `group_info_cache` của hội thoại `active`, xóa các cache lạnh và
+    /// static cache của tầng bong bóng/menu. Không đụng trạng thái đang hiển thị.
+    pub fn trim_for_tray(&mut self) {
+        self.wallpaper.trim_for_tray();
+        let active = self.active.clone();
+        self.group_info_cache
+            .retain(|tid, _| active.as_deref() == Some(tid.as_str()));
+        self.poll_cache.clear();
+        self.sticker_pack_hits.clear();
+        self.gif_items.clear();
+        self.recalled_msgs.clear();
+        self.hidden_msgs_cache.clear();
+        self.global_msg_search_hits.clear();
+        self.chat_search_hits.clear();
+        crate::ui::bubbles::clear_session_caches();
+        crate::ui::menu::clear_react_profiles();
+    }
+
     /// Xoá sạch mọi trạng thái & cache theo tài khoản khi đăng xuất hoặc chuyển sang tài khoản QR mới,
     /// đồng thời nâng `session_gen`, `chat_seq` và `pin_check_gen` để vô hiệu hoá toàn bộ tác vụ nền phiên cũ.
     pub fn reset_account_session_state(&mut self) {
@@ -2179,5 +2198,35 @@ mod alias_tests {
         s.patch_user_alias("u1", "");
         assert_eq!(s.alias_of("u1", ""), None);
         assert!(!s.set_user_aliases(HashMap::from([("g2".into(), "Bạn thân".into())])));
+    }
+
+    #[test]
+    fn trim_for_tray_keeps_active_group_and_clears_cold_caches() {
+        let mut s = AppStore::new();
+        s.active = Some("t-active".into());
+        s.group_info_cache
+            .insert("t-active".into(), api::GroupInfo::default());
+        s.group_info_cache
+            .insert("t-other".into(), api::GroupInfo::default());
+        s.poll_cache.insert(42, api::PollInfo::default());
+        s.sticker_pack_hits.insert(7, Vec::new());
+        s.gif_items.push(api::GifItem::default());
+        s.recalled_msgs.push(api::HiddenMsgItem::default());
+        s.hidden_msgs_cache.push(api::HiddenMsgItem::default());
+        s.global_msg_search_hits
+            .push(("t-active".into(), api::Message::default()));
+        s.chat_search_hits.push(api::SearchHit::default());
+
+        s.trim_for_tray();
+
+        assert!(s.group_info_cache.contains_key("t-active"));
+        assert!(!s.group_info_cache.contains_key("t-other"));
+        assert!(s.poll_cache.is_empty());
+        assert!(s.sticker_pack_hits.is_empty());
+        assert!(s.gif_items.is_empty());
+        assert!(s.recalled_msgs.is_empty());
+        assert!(s.hidden_msgs_cache.is_empty());
+        assert!(s.global_msg_search_hits.is_empty());
+        assert!(s.chat_search_hits.is_empty());
     }
 }

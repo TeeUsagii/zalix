@@ -1554,6 +1554,12 @@ fn refresh_thread_receipts_bg(
     static LAST_POLL: OnceLock<Mutex<HashMap<String, std::time::Instant>>> = OnceLock::new();
     let now = std::time::Instant::now();
     if let Ok(mut map) = LAST_POLL.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+        if map.len() > 256 {
+            map.retain(|_, prev| now.duration_since(*prev) < std::time::Duration::from_secs(600));
+            if map.len() > 256 {
+                map.clear();
+            }
+        }
         if map
             .get(&tid)
             .is_some_and(|prev| now.duration_since(*prev) < std::time::Duration::from_secs(20))
