@@ -3681,6 +3681,125 @@ pub fn star(tid: &str, ts: i64, text: &str) -> Result<(), String> {
     core().toggle_star(tid, ts, text).map(|_| ())
 }
 
+/// Loại nội dung khi lọc nhanh tìm kiếm trong hội thoại (#210).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatSearchKind {
+    #[default]
+    All,
+    Photo,
+    Video,
+    File,
+    Link,
+    Voice,
+}
+
+impl ChatSearchKind {
+    /// Chuỗi loại nội dung gửi xuống tầng DB; `None` nghĩa là mọi loại.
+    pub fn as_db_str(&self) -> Option<&'static str> {
+        match self {
+            ChatSearchKind::All => None,
+            ChatSearchKind::Photo => Some("photo"),
+            ChatSearchKind::Video => Some("video"),
+            ChatSearchKind::File => Some("file"),
+            ChatSearchKind::Link => Some("link"),
+            ChatSearchKind::Voice => Some("voice"),
+        }
+    }
+}
+
+/// Mốc thời gian khi lọc nhanh tìm kiếm trong hội thoại (#210).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatSearchTimeRange {
+    #[default]
+    Any,
+    Today,
+    Last7Days,
+    Last30Days,
+    ThisMonth,
+    Last90Days,
+}
+
+impl ChatSearchTimeRange {
+    /// Mốc bắt đầu (Unix ms) cho `now_ms`; `None` nghĩa là mọi lúc. `Today` và
+    /// `ThisMonth` tính theo giờ địa phương tại mốc `now_ms`, các mốc "N ngày
+    /// qua" trừ chuẩn theo mili-giây.
+    pub fn to_from_ts(&self, now_ms: i64) -> Option<i64> {
+        const DAY_MS: i64 = 86_400_000;
+        match self {
+            ChatSearchTimeRange::Any => None,
+            ChatSearchTimeRange::Today => Some(local_day_start_ms(now_ms)),
+            ChatSearchTimeRange::ThisMonth => Some(local_month_start_ms(now_ms)),
+            ChatSearchTimeRange::Last7Days => Some(now_ms.saturating_sub(7 * DAY_MS)),
+            ChatSearchTimeRange::Last30Days => Some(now_ms.saturating_sub(30 * DAY_MS)),
+            ChatSearchTimeRange::Last90Days => Some(now_ms.saturating_sub(90 * DAY_MS)),
+        }
+    }
+}
+
+fn local_offset_at_ms(now_ms: i64) -> time::UtcOffset {
+    let Ok(dt) = time::OffsetDateTime::from_unix_timestamp_nanos(
+        (now_ms as i128).saturating_mul(1_000_000),
+    ) else {
+        return time::UtcOffset::UTC;
+    };
+    time::UtcOffset::local_offset_at(dt).unwrap_or(time::UtcOffset::UTC)
+}
+
+fn local_day_start_ms(now_ms: i64) -> i64 {
+    const DAY_MS: i64 = 86_400_000;
+    let Ok(dt) =
+        time::OffsetDateTime::from_unix_timestamp_nanos((now_ms as i128).saturating_mul(1_000_000))
+    else {
+        return now_ms.saturating_sub(now_ms.rem_euclid(DAY_MS));
+    };
+    let offset = local_offset_at_ms(now_ms);
+    let local = dt.to_offset(offset);
+    let start = time::PrimitiveDateTime::new(local.date(), time::Time::MIDNIGHT)
+        .assume_offset(offset);
+    (start.unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+fn local_month_start_ms(now_ms: i64) -> i64 {
+    let Ok(dt) =
+        time::OffsetDateTime::from_unix_timestamp_nanos((now_ms as i128).saturating_mul(1_000_000))
+    else {
+        return local_day_start_ms(now_ms);
+    };
+    let offset = local_offset_at_ms(now_ms);
+    let local = dt.to_offset(offset);
+    let date = local.date();
+    let first = time::Date::from_calendar_date(date.year(), date.month(), 1).unwrap_or(date);
+    let start =
+        time::PrimitiveDateTime::new(first, time::Time::MIDNIGHT).assume_offset(offset);
+    (start.unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+/// Phân loại thuần 1 tin theo `msg_type`/nội dung cho bộ lọc tìm kiếm trong
+/// hội thoại (dùng cho huy hiệu loại ở danh sách kết quả và khi gộp tin cục bộ).
+pub fn chat_search_kind_of(msg_type: &str, text: &str) -> ChatSearchKind {
+    let mt = msg_type.trim().to_lowercase();
+    if mt.contains("voice") {
+        ChatSearchKind::Voice
+    } else if mt.contains("video") {
+        ChatSearchKind::Video
+    } else if mt.contains("photo") || mt == "image" {
+        ChatSearchKind::Photo
+    } else if mt.contains("file") {
+        ChatSearchKind::File
+    } else if mt.contains("link")
+        || mt.contains("recommended")
+        || (mt != "chat.undo"
+            && mt != "recall"
+            && (text.contains("http://")
+                || text.contains("https://")
+                || text.contains("zalo.me/")))
+    {
+        ChatSearchKind::Link
+    } else {
+        ChatSearchKind::All
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SearchHit {
     pub thread_id: String,
@@ -3690,6 +3809,8 @@ pub struct SearchHit {
     pub text: String,
     pub ts: i64,
     pub mine: bool,
+    /// Loại tin gốc (`chat.photo.msg`, `share.file`, ...); rỗng khi tương thích ngược.
+    pub msg_type: String,
 }
 
 pub async fn search_messages(tid: Option<&str>, query: &str, limit: usize) -> Vec<SearchHit> {
@@ -3708,6 +3829,52 @@ pub async fn search_messages(tid: Option<&str>, query: &str, limit: usize) -> Ve
                 text: str_of(&v, "text"),
                 ts: v.get("ts").and_then(|x| x.as_i64()).unwrap_or(0),
                 mine: str_of(&v, "from") == "me",
+                msg_type: str_of(&v, "msg_type"),
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Tìm/lọc tin nhắn trong 1 hội thoại theo bộ lọc thông minh (#210): kết hợp
+/// từ khoá FTS5 hoặc lọc thuần theo loại/người gửi/thời gian không cần từ khoá.
+#[allow(clippy::too_many_arguments)]
+pub async fn search_messages_filtered(
+    tid: &str,
+    query: &str,
+    kind: ChatSearchKind,
+    sender_uid: Option<&str>,
+    from_ts: Option<i64>,
+    to_ts: Option<i64>,
+    limit: usize,
+) -> Vec<SearchHit> {
+    let tid = tid.to_string();
+    let q = query.to_string();
+    let sender = sender_uid
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "0")
+        .map(str::to_string);
+    tokio::task::spawn_blocking(move || {
+        let filter = zalo_app::db::MessageSearchFilter {
+            content_kind: kind.as_db_str().map(str::to_string),
+            sender_uid: sender,
+            from_ts,
+            to_ts,
+        };
+        core()
+            .search_messages_filtered(&tid, &q, &filter, limit)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| SearchHit {
+                thread_id: str_of(&v, "thread_id"),
+                msg_id: str_of(&v, "msgId"),
+                cli_id: str_of(&v, "cliMsgId"),
+                sender: str_of(&v, "sender"),
+                text: str_of(&v, "text"),
+                ts: v.get("ts").and_then(|x| x.as_i64()).unwrap_or(0),
+                mine: str_of(&v, "from") == "me",
+                msg_type: str_of(&v, "msg_type"),
             })
             .collect()
     })
@@ -9304,6 +9471,79 @@ pub fn reaction_emoji(code: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_search_time_range_fixed_day_offsets() {
+        const DAY: i64 = 86_400_000;
+        let now = 1_700_123_456_789;
+        assert_eq!(ChatSearchTimeRange::Any.to_from_ts(now), None);
+        assert_eq!(
+            ChatSearchTimeRange::Last7Days.to_from_ts(now),
+            Some(now - 7 * DAY)
+        );
+        assert_eq!(
+            ChatSearchTimeRange::Last30Days.to_from_ts(now),
+            Some(now - 30 * DAY)
+        );
+        assert_eq!(
+            ChatSearchTimeRange::Last90Days.to_from_ts(now),
+            Some(now - 90 * DAY)
+        );
+    }
+
+    #[test]
+    fn chat_search_time_range_today_and_this_month_use_local_midnight() {
+        const DAY: i64 = 86_400_000;
+        let now = 1_700_123_456_789;
+        let today = ChatSearchTimeRange::Today.to_from_ts(now).expect("today");
+        assert!(today <= now && now - today < DAY, "today={today} now={now}");
+        let offset = local_offset_at_ms(now);
+        let today_dt =
+            time::OffsetDateTime::from_unix_timestamp_nanos((today as i128) * 1_000_000)
+                .expect("today dt")
+                .to_offset(offset);
+        assert_eq!(
+            (today_dt.hour(), today_dt.minute(), today_dt.second()),
+            (0, 0, 0)
+        );
+
+        let month = ChatSearchTimeRange::ThisMonth
+            .to_from_ts(now)
+            .expect("this month");
+        assert!(month <= today && today - month < 32 * DAY);
+        let month_dt =
+            time::OffsetDateTime::from_unix_timestamp_nanos((month as i128) * 1_000_000)
+                .expect("month dt")
+                .to_offset(offset);
+        assert_eq!(month_dt.day(), 1);
+        assert_eq!(
+            (month_dt.hour(), month_dt.minute(), month_dt.second()),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn chat_search_kind_db_str_and_classifier() {
+        assert_eq!(ChatSearchKind::All.as_db_str(), None);
+        assert_eq!(ChatSearchKind::Photo.as_db_str(), Some("photo"));
+        assert_eq!(ChatSearchKind::Video.as_db_str(), Some("video"));
+        assert_eq!(ChatSearchKind::File.as_db_str(), Some("file"));
+        assert_eq!(ChatSearchKind::Link.as_db_str(), Some("link"));
+        assert_eq!(ChatSearchKind::Voice.as_db_str(), Some("voice"));
+        assert_eq!(chat_search_kind_of("chat.photo.msg", ""), ChatSearchKind::Photo);
+        assert_eq!(chat_search_kind_of("image", ""), ChatSearchKind::Photo);
+        assert_eq!(chat_search_kind_of("chat.gif", ""), ChatSearchKind::All);
+        assert_eq!(chat_search_kind_of("chat.video.msg", ""), ChatSearchKind::Video);
+        assert_eq!(chat_search_kind_of("share.file", ""), ChatSearchKind::File);
+        assert_eq!(chat_search_kind_of("chat.voice.msg", ""), ChatSearchKind::Voice);
+        assert_eq!(chat_search_kind_of("chat.recommended", ""), ChatSearchKind::Link);
+        assert_eq!(
+            chat_search_kind_of("webchat", "xem https://a.b"),
+            ChatSearchKind::Link
+        );
+        assert_eq!(chat_search_kind_of("webchat", "chào"), ChatSearchKind::All);
+        assert_eq!(SearchHit::default().msg_type, "");
+    }
 
     #[test]
     fn file_title_keeps_bracket_names_and_never_uses_host() {

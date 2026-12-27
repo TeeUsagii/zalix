@@ -588,6 +588,18 @@ impl AppCore {
         }
     }
 
+    /// Tìm/lọc tin nhắn trong 1 hội thoại theo bộ lọc thông minh (#210).
+    pub fn search_messages_filtered(
+        &self,
+        thread_id: &str,
+        query: &str,
+        filter: &crate::db::MessageSearchFilter,
+        limit: usize,
+    ) -> Result<Vec<Value>, String> {
+        self.db
+            .search_messages_filtered(thread_id, query, filter, limit)
+    }
+
     /// Ghi nhận mốc vừa mở/kéo hàng đợi tin nhắn offline (vd. từ `open_queues` lúc kết nối WS)
     /// để `request_old_messages` không gửi trùng ngay lập tức khi `threads()` chạy song song.
     pub(crate) fn note_old_msg_requested(&self, cmd: u16) {

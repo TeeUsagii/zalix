@@ -49,6 +49,50 @@ pub use crate::ui::bubbles::recalled_orig_text;
 #[allow(unused_imports)]
 pub use crate::ui::reaction::QUICK_REACTIONS;
 
+/// Dropdown bộ lọc tìm kiếm trong hội thoại đang mở (chỉ 1 tại 1 thời điểm, #210).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchFilterDropdown {
+    Kind,
+    Sender,
+    Time,
+}
+
+/// Nhãn song ngữ cho loại nội dung lọc tìm kiếm (#210).
+fn search_kind_label(lang: Lang, kind: api::ChatSearchKind) -> &'static str {
+    match kind {
+        api::ChatSearchKind::All => t(lang, "Tất cả", "All"),
+        api::ChatSearchKind::Photo => t(lang, "Ảnh", "Photos"),
+        api::ChatSearchKind::Video => t(lang, "Video", "Videos"),
+        api::ChatSearchKind::File => t(lang, "File", "Files"),
+        api::ChatSearchKind::Link => t(lang, "Link", "Links"),
+        api::ChatSearchKind::Voice => t(lang, "Thoại", "Voice"),
+    }
+}
+
+/// Huy hiệu ngắn gọn cho 1 kết quả tìm kiếm theo loại tin (#210).
+fn search_hit_badge(lang: Lang, kind: api::ChatSearchKind) -> Option<&'static str> {
+    match kind {
+        api::ChatSearchKind::All => None,
+        api::ChatSearchKind::Photo => Some(t(lang, "Ảnh", "Photo")),
+        api::ChatSearchKind::Video => Some(t(lang, "Video", "Video")),
+        api::ChatSearchKind::File => Some(t(lang, "File", "File")),
+        api::ChatSearchKind::Link => Some(t(lang, "Link", "Link")),
+        api::ChatSearchKind::Voice => Some(t(lang, "Thoại", "Voice")),
+    }
+}
+
+/// Nhãn song ngữ cho mốc thời gian lọc tìm kiếm (#210).
+fn search_time_label(lang: Lang, range: api::ChatSearchTimeRange) -> &'static str {
+    match range {
+        api::ChatSearchTimeRange::Any => t(lang, "Mọi lúc", "Any time"),
+        api::ChatSearchTimeRange::Today => t(lang, "Hôm nay", "Today"),
+        api::ChatSearchTimeRange::Last7Days => t(lang, "7 ngày qua", "Last 7 days"),
+        api::ChatSearchTimeRange::Last30Days => t(lang, "30 ngày qua", "Last 30 days"),
+        api::ChatSearchTimeRange::ThisMonth => t(lang, "Tháng này", "This month"),
+        api::ChatSearchTimeRange::Last90Days => t(lang, "90 ngày qua", "Last 90 days"),
+    }
+}
+
 #[derive(Clone)]
 enum ChatListEntry {
     TopPad,
@@ -66,6 +110,8 @@ pub struct ChatPaneView {
     chat_search_input: Entity<InputState>,
     list_state: ListState,
     search_list_open: bool,
+    search_filters_open: bool,
+    search_filter_dropdown: Option<SearchFilterDropdown>,
     search_list_scroll: ScrollHandle,
     last_synced_search: (String, usize, usize),
     last_search_list_open: bool,
@@ -296,6 +342,8 @@ impl ChatPaneView {
             chat_search_input,
             list_state,
             search_list_open: false,
+            search_filters_open: false,
+            search_filter_dropdown: None,
             search_list_scroll: ScrollHandle::new(),
             last_synced_search: (String::new(), 0, 0),
             last_search_list_open: false,
@@ -342,6 +390,8 @@ impl ChatPaneView {
             self.last_active_tid = active;
             self.pinned_expanded = false;
             self.search_list_open = false;
+            self.search_filter_dropdown = None;
+            self.search_filters_open = false;
             self.last_synced_search = (String::new(), 0, 0);
             self.last_search_list_open = false;
             self.last_chat_search_query.clear();
@@ -357,6 +407,9 @@ impl ChatPaneView {
             }
         }
         if search_open && !self.last_search_open {
+            // Mở sẵn dải bộ lọc khi mở Ctrl+F để thấy ngay trong 1 thao tác (#210).
+            self.search_filters_open = true;
+            self.search_filter_dropdown = None;
             // Defer focus tới sau khi thanh tìm kiếm mount xong (#192): focus đồng bộ ngay
             // trong lúc render dễ trượt vì phần tử chưa vào cây.
             let input = self.chat_search_input.clone();
@@ -365,6 +418,19 @@ impl ChatPaneView {
             });
         } else if !search_open && self.last_search_open {
             self.search_list_open = false;
+            self.search_filter_dropdown = None;
+            self.search_filters_open = false;
+            // Mọi đường đóng tìm kiếm (kể cả Escape toàn cục) đều reset sạch bộ lọc:
+            // deferred để không mutate store trong lúc render.
+            let store = self.store.clone();
+            cx.defer(move |cx| {
+                store.update(cx, |s, cx| {
+                    if !s.chat_search_open {
+                        s.reset_chat_search();
+                        cx.notify();
+                    }
+                });
+            });
             self.last_synced_search = (String::new(), 0, 0);
             self.last_search_list_open = false;
             if !self.chat_search_input.read(cx).value().is_empty() {
@@ -1570,11 +1636,10 @@ impl ChatPaneView {
             pal,
             move |cx| {
                 let opened = st_search.update(cx, |s, cx| {
-                    s.chat_search_open = !s.chat_search_open;
-                    if !s.chat_search_open {
-                        s.chat_search_q.clear();
-                        s.chat_search_hits.clear();
-                        s.chat_search_idx = 0;
+                    if s.chat_search_open {
+                        s.reset_chat_search();
+                    } else {
+                        s.chat_search_open = true;
                     }
                     cx.notify();
                     s.chat_search_open
@@ -1760,16 +1825,95 @@ impl ChatPaneView {
     }
 
     fn render_search_bar(&mut self, lang: Lang, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let (q, hits, idx) = {
+        let (q, hits, idx, kind, sender, time_range, has_filters, sender_candidates) = {
             let s = self.store.read(cx);
+            let has_filters = s.chat_search_has_filters();
+            let sender_candidates = {
+                let mut out: Vec<(Option<String>, String)> = vec![
+                    (None, t(lang, "Tất cả", "All").to_string()),
+                    (Some("me".to_string()), t(lang, "Bạn", "You").to_string()),
+                ];
+                let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+                seen.insert("me".to_string());
+                let active_tid = s.active.clone().unwrap_or_default();
+                let members: &[api::GroupMember] = if !s.group_info.id.is_empty()
+                    && s.group_info.id == active_tid
+                {
+                    &s.group_info.members
+                } else if let Some(gi) = s.group_info_cache.get(&active_tid) {
+                    &gi.members
+                } else {
+                    &[]
+                };
+                for m in members {
+                    let uid = m.uid.trim();
+                    let uid = if uid.is_empty() { m.global.trim() } else { uid };
+                    if uid.is_empty()
+                        || uid == "0"
+                        || uid == s.my_uid
+                        || !seen.insert(uid.to_string())
+                    {
+                        continue;
+                    }
+                    let name = if m.name.trim().is_empty() {
+                        uid.to_string()
+                    } else {
+                        m.name.clone()
+                    };
+                    out.push((Some(uid.to_string()), name));
+                }
+                if let Some(th) = s.active_thread() {
+                    let peer_uid = active_tid.trim();
+                    if !th.group
+                        && !peer_uid.is_empty()
+                        && peer_uid != "0"
+                        && peer_uid != s.my_uid
+                        && seen.insert(peer_uid.to_string())
+                    {
+                        let name = if !th.alias.trim().is_empty() {
+                            th.alias.clone()
+                        } else if !th.name.trim().is_empty() {
+                            th.name.clone()
+                        } else {
+                            peer_uid.to_string()
+                        };
+                        out.push((Some(peer_uid.to_string()), name));
+                    }
+                }
+                for m in &s.messages {
+                    if m.mine {
+                        continue;
+                    }
+                    let uid = m.sender_uid.trim();
+                    if uid.is_empty()
+                        || uid == "0"
+                        || uid == s.my_uid
+                        || !seen.insert(uid.to_string())
+                    {
+                        continue;
+                    }
+                    let name = if m.sender.trim().is_empty() {
+                        uid.to_string()
+                    } else {
+                        m.sender.clone()
+                    };
+                    out.push((Some(uid.to_string()), name));
+                }
+                out
+            };
             (
                 s.chat_search_q.clone(),
                 s.chat_search_hits.clone(),
                 s.chat_search_idx,
+                s.chat_search_kind,
+                s.chat_search_sender.clone(),
+                s.chat_search_time,
+                has_filters,
+                sender_candidates,
             )
         };
         let total = hits.len();
-        let count_label = if q.trim().is_empty() {
+        let count_label = if q.trim().is_empty() && !has_filters {
             String::new()
         } else if total == 0 {
             t(lang, "0 kết quả", "0 results").to_string()
@@ -1837,11 +1981,10 @@ impl ChatPaneView {
                             cx.stop_propagation();
                             window.prevent_default();
                             this.search_list_open = false;
+                            this.search_filter_dropdown = None;
+                            this.search_filters_open = false;
                             this.store.update(cx, |s, cx| {
-                                s.chat_search_open = false;
-                                s.chat_search_q.clear();
-                                s.chat_search_hits.clear();
-                                s.chat_search_idx = 0;
+                                s.reset_chat_search();
                                 cx.notify();
                             });
                             this.store.update(cx, |_, cx| {
@@ -1893,7 +2036,7 @@ impl ChatPaneView {
                 },
             ));
 
-        if total > 1 {
+        if total > 0 {
             bar = bar.child(
                 div()
                     .id("chat-srch-list-toggle")
@@ -1921,6 +2064,57 @@ impl ChatPaneView {
             );
         }
 
+        // Nút Bộ lọc (#210): sáng màu khi dải lọc đang mở hoặc có lọc đang bật.
+        let filters_active = has_filters || self.search_filters_open;
+        bar = bar.child(
+            div()
+                .id("chat-srch-filters-toggle")
+                .relative()
+                .size(px(28.0))
+                .rounded(px(8.0))
+                .bg(if filters_active {
+                    pal.accent_soft
+                } else {
+                    gpui::transparent_black()
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.accent_soft))
+                .tooltip(move |window, cx| {
+                    Tooltip::new(t(lang, "Bộ lọc", "Filters")).build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.search_filters_open = !this.search_filters_open;
+                    if !this.search_filters_open {
+                        this.search_filter_dropdown = None;
+                    }
+                    cx.notify();
+                }))
+                .child(icon(
+                    IconKind::Filter,
+                    14.5,
+                    if filters_active {
+                        pal.accent_fg
+                    } else {
+                        pal.muted
+                    },
+                ))
+                .when(has_filters, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(px(3.0))
+                            .right(px(3.0))
+                            .size(px(6.0))
+                            .rounded_full()
+                            .bg(pal.accent),
+                    )
+                }),
+        );
+
         bar = bar.child(icon_btn(
             "chat-srch-close",
             IconKind::Close,
@@ -1929,16 +2123,259 @@ impl ChatPaneView {
             pal,
             move |_, cx| {
                 st_close.update(cx, |s, cx| {
-                    s.chat_search_open = false;
-                    s.chat_search_q.clear();
-                    s.chat_search_hits.clear();
-                    s.chat_search_idx = 0;
+                    s.reset_chat_search();
                     cx.notify();
                 });
             },
         ));
 
         let mut wrap = div().w_full().flex().flex_col().child(bar);
+
+        if self.search_filters_open {
+            let kind_label = if kind == api::ChatSearchKind::All {
+                t(lang, "Loại", "Type").to_string()
+            } else {
+                search_kind_label(lang, kind).to_string()
+            };
+            let sender_label = match sender.as_deref() {
+                None => t(lang, "Người gửi", "Sender").to_string(),
+                Some("me") => t(lang, "Bạn", "You").to_string(),
+                Some(uid) => sender_candidates
+                    .iter()
+                    .find(|(k, _)| k.as_deref() == Some(uid))
+                    .map(|(_, n)| n.clone())
+                    .unwrap_or_else(|| uid.to_string()),
+            };
+            let time_label = if time_range == api::ChatSearchTimeRange::Any {
+                t(lang, "Thời gian", "Time").to_string()
+            } else {
+                search_time_label(lang, time_range).to_string()
+            };
+            let mut filter_row = div()
+                .id("chat-search-filter-bar")
+                .w_full()
+                .px(px(12.0))
+                .py(px(5.0))
+                .bg(pal.glass)
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(self.search_filter_pill(
+                    "chat-srch-kind-pill",
+                    kind_label,
+                    kind != api::ChatSearchKind::All,
+                    SearchFilterDropdown::Kind,
+                    pal,
+                    cx,
+                ))
+                .child(self.search_filter_pill(
+                    "chat-srch-sender-pill",
+                    sender_label,
+                    sender.is_some(),
+                    SearchFilterDropdown::Sender,
+                    pal,
+                    cx,
+                ))
+                .child(self.search_filter_pill(
+                    "chat-srch-time-pill",
+                    time_label,
+                    time_range != api::ChatSearchTimeRange::Any,
+                    SearchFilterDropdown::Time,
+                    pal,
+                    cx,
+                ));
+            if has_filters {
+                filter_row = filter_row
+                    .child(div().flex_1().min_w(px(0.0)))
+                    .child(
+                        div()
+                            .id("chat-srch-clear-filters")
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded(px(8.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text2)
+                            .whitespace_nowrap()
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface3))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_filter_dropdown = None;
+                                this.search_list_open = false;
+                                chat_actions::clear_chat_search_filters(
+                                    this.store.clone(),
+                                    cx,
+                                );
+                            }))
+                            .child(t(lang, "Xoá lọc", "Clear filters")),
+                    );
+            }
+            wrap = wrap.child(filter_row);
+
+            if let Some(which) = self.search_filter_dropdown {
+                let max_h = if which == SearchFilterDropdown::Sender {
+                    220.0
+                } else {
+                    240.0
+                };
+                let mut options = div()
+                    .id("chat-search-filter-options-inner")
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0));
+                match which {
+                    SearchFilterDropdown::Kind => {
+                        let kinds = [
+                            api::ChatSearchKind::All,
+                            api::ChatSearchKind::Photo,
+                            api::ChatSearchKind::Video,
+                            api::ChatSearchKind::File,
+                            api::ChatSearchKind::Link,
+                            api::ChatSearchKind::Voice,
+                        ];
+                        for (oi, k) in kinds.iter().enumerate() {
+                            let k = *k;
+                            let sender_snap = sender.clone();
+                            options = options.child(self.search_filter_option(
+                                ElementId::Name(SharedString::from(format!(
+                                    "chat-srch-kind-opt-{oi}"
+                                ))),
+                                search_kind_label(lang, k).to_string(),
+                                k == kind,
+                                pal,
+                                cx,
+                                move |this, cx| {
+                                    this.search_filter_dropdown = None;
+                                    this.search_list_open = true;
+                                    chat_actions::apply_chat_search_filter(
+                                        this.store.clone(),
+                                        k,
+                                        sender_snap.clone(),
+                                        time_range,
+                                        cx,
+                                    );
+                                },
+                            ));
+                        }
+                    }
+                    SearchFilterDropdown::Sender => {
+                        for (oi, (key, name)) in sender_candidates.iter().enumerate() {
+                            let key = key.clone();
+                            let selected = key == sender;
+                            options = options.child(self.search_filter_option(
+                                ElementId::Name(SharedString::from(format!(
+                                    "chat-srch-sender-opt-{oi}"
+                                ))),
+                                name.clone(),
+                                selected,
+                                pal,
+                                cx,
+                                move |this, cx| {
+                                    this.search_filter_dropdown = None;
+                                    this.search_list_open = true;
+                                    chat_actions::apply_chat_search_filter(
+                                        this.store.clone(),
+                                        kind,
+                                        key.clone(),
+                                        time_range,
+                                        cx,
+                                    );
+                                },
+                            ));
+                        }
+                    }
+                    SearchFilterDropdown::Time => {
+                        let ranges = [
+                            api::ChatSearchTimeRange::Any,
+                            api::ChatSearchTimeRange::Today,
+                            api::ChatSearchTimeRange::Last7Days,
+                            api::ChatSearchTimeRange::Last30Days,
+                            api::ChatSearchTimeRange::ThisMonth,
+                            api::ChatSearchTimeRange::Last90Days,
+                        ];
+                        for (oi, r) in ranges.iter().enumerate() {
+                            let r = *r;
+                            let sender_snap = sender.clone();
+                            options = options.child(self.search_filter_option(
+                                ElementId::Name(SharedString::from(format!(
+                                    "chat-srch-time-opt-{oi}"
+                                ))),
+                                search_time_label(lang, r).to_string(),
+                                r == time_range,
+                                pal,
+                                cx,
+                                move |this, cx| {
+                                    this.search_filter_dropdown = None;
+                                    this.search_list_open = true;
+                                    chat_actions::apply_chat_search_filter(
+                                        this.store.clone(),
+                                        kind,
+                                        sender_snap.clone(),
+                                        r,
+                                        cx,
+                                    );
+                                },
+                            ));
+                        }
+                    }
+                }
+                let panel = div()
+                    .id("chat-search-filter-dropdown")
+                    .w_full()
+                    .px(px(12.0))
+                    .flex()
+                    .child(
+                        div()
+                            .id("chat-search-filter-options")
+                            .w_full()
+                            .max_h(px(max_h))
+                            .overflow_y_scroll()
+                            .px(px(6.0))
+                            .py(px(6.0))
+                            .rounded(px(10.0))
+                            .bg(pal.glass)
+                            .border_1()
+                            .border_color(pal.border_strong)
+                            .shadow_lg()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(options),
+                    );
+                wrap = wrap.child(panel);
+            }
+        }
+
+        if show_list && has_filters && hits.is_empty() {
+            wrap = wrap.child(
+                div()
+                    .id("chat-search-no-match")
+                    .mx(px(12.0))
+                    .mt(px(4.0))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(10.0))
+                    .bg(pal.glass)
+                    .border_1()
+                    .border_color(pal.border_strong)
+                    .shadow_md()
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .child(t(
+                                lang,
+                                "Không tìm thấy tin nhắn phù hợp bộ lọc",
+                                "No messages match the current filters",
+                            )),
+                    ),
+            );
+        }
 
         if show_list && !hits.is_empty() {
             let mut list_box = div()
@@ -1965,7 +2402,13 @@ impl ChatPaneView {
                     h.sender.clone()
                 };
                 let when = fmt_rel_time(ts, lang);
-                let snippet: String = h.text.chars().take(96).collect();
+                let hit_kind = api::chat_search_kind_of(&h.msg_type, &h.text);
+                let badge = search_hit_badge(lang, hit_kind);
+                let snippet: String = if h.text.trim().is_empty() {
+                    badge.map(|b| format!("[{b}]")).unwrap_or_default()
+                } else {
+                    h.text.chars().take(96).collect()
+                };
                 let body_fb = h.text.clone();
                 let who_fb = who.clone();
                 let active_hit = hi == clamped_idx;
@@ -2040,6 +2483,21 @@ impl ChatPaneView {
                                         .truncate()
                                         .child(who),
                                 )
+                                .when(badge.is_some(), |el| {
+                                    el.child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(5.0))
+                                            .bg(pal.accent_soft)
+                                            .text_size(px(10.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pal.accent_fg)
+                                            .whitespace_nowrap()
+                                            .flex_shrink_0()
+                                            .child(format!("[{}]", badge.unwrap_or_default())),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .text_size(px(10.5))
@@ -2080,6 +2538,99 @@ impl ChatPaneView {
         }
 
         wrap.into_any_element()
+    }
+
+    /// Pill nút mở dropdown bộ lọc tìm kiếm (#210): nhãn hiện tại + chevron,
+    /// sáng màu `accent_soft` khi đang chọn lọc hoặc dropdown đang mở.
+    fn search_filter_pill(
+        &self,
+        id: &'static str,
+        label: String,
+        active: bool,
+        which: SearchFilterDropdown,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_open = self.search_filter_dropdown == Some(which);
+        let highlighted = active || is_open;
+        let fg = if highlighted { pal.accent_fg } else { pal.text2 };
+        div()
+            .id(id)
+            .px(px(9.0))
+            .py(px(4.0))
+            .rounded(px(8.0))
+            .bg(if highlighted {
+                pal.accent_soft
+            } else {
+                pal.surface2
+            })
+            .border_1()
+            .border_color(if highlighted { pal.accent2 } else { pal.border })
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(fg)
+            .whitespace_nowrap()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .hover(move |s| s.bg(pal.accent_soft))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.search_filter_dropdown = if this.search_filter_dropdown == Some(which) {
+                    None
+                } else {
+                    Some(which)
+                };
+                cx.notify();
+            }))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(div().max_w(px(150.0)).truncate().child(label))
+            .child(icon(IconKind::ChevronDown, 11.0, fg))
+            .into_any_element()
+    }
+
+    /// 1 dòng lựa chọn trong dropdown bộ lọc tìm kiếm (#210), dấu check khi đang chọn.
+    fn search_filter_option(
+        &self,
+        id: ElementId,
+        label: String,
+        selected: bool,
+        pal: Palette,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .w_full()
+            .px(px(9.0))
+            .py(px(6.0))
+            .rounded(px(8.0))
+            .bg(if selected {
+                pal.accent_soft
+            } else {
+                gpui::transparent_black()
+            })
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(12.0))
+            .font_weight(if selected {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if selected { pal.accent_fg } else { pal.text2 })
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |s| s.bg(pal.surface3))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                act(this, cx);
+            }))
+            .child(div().flex_1().min_w(px(0.0)).truncate().child(label))
+            .when(selected, |el| {
+                el.child(icon(IconKind::Check, 13.0, pal.accent_fg))
+            })
+            .into_any_element()
     }
 
     // -----------------------------------------------------------------------

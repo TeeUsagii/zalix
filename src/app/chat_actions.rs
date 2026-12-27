@@ -1431,10 +1431,7 @@ fn select_thread_inner(store: Entity<AppStore>, tid: String, scroll_bottom: bool
         s.pinned_hidden = false;
         s.typing_until = 0;
         s.unread_below = 0;
-        s.chat_search_open = false;
-        s.chat_search_q.clear();
-        s.chat_search_hits.clear();
-        s.chat_search_idx = 0;
+        s.reset_chat_search();
         s.poll_modal_open = false;
         s.reminder_modal_open = false;
         s.todo_modal_open = false;
@@ -2013,10 +2010,7 @@ async fn load_chat_async_inner(
             }
         };
         s.unread_below = 0;
-        s.chat_search_open = false;
-        s.chat_search_q.clear();
-        s.chat_search_hits.clear();
-        s.chat_search_idx = 0;
+        s.reset_chat_search();
 
         let mut had_local = false;
         let was_empty = s.messages.is_empty();
@@ -6679,6 +6673,66 @@ pub fn clear_all_trashed_msgs_now(store: Entity<AppStore>, cx: &mut App) {
 // Tìm kiếm tin nhắn trong hội thoại & nhảy tới tin gốc
 // ---------------------------------------------------------------------------
 
+/// Loại nội dung hiệu lực của 1 tin cục bộ: ưu tiên `kind` thô trừ khi đó là
+/// loại chữ chung chung (`webchat`/rỗng), khi đó dùng loại đính kèm đã chuẩn hoá.
+fn local_effective_msg_type(m: &api::Message) -> String {
+    if !m.kind.trim().is_empty() && m.kind != "webchat" {
+        return m.kind.clone();
+    }
+    if let Some(att) = &m.attachment {
+        if !att.kind.trim().is_empty() {
+            return att.kind.clone();
+        }
+    }
+    m.kind.clone()
+}
+
+/// Kiểm tra thuần 1 tin trong RAM có khớp đủ từ khoá + bộ lọc tìm kiếm trong
+/// hội thoại (#210) hay không, để gộp vào kết quả tra DB mà không sót tin
+/// chưa kịp xuống SQLite. `sender`: `None` = mọi người, `"me"` = chính mình,
+/// còn lại là `uid` của thành viên (khớp `sender_uid` hoặc tên/uid trong `sender`).
+pub(crate) fn local_msg_matches_filter(
+    m: &api::Message,
+    q: &str,
+    kind: api::ChatSearchKind,
+    sender: Option<&str>,
+    from_ts: Option<i64>,
+) -> bool {
+    let qt = q.trim();
+    if !qt.is_empty() && !m.text.to_lowercase().contains(&qt.to_lowercase()) {
+        return false;
+    }
+    if kind != api::ChatSearchKind::All {
+        let att_kind = m
+            .attachment
+            .as_ref()
+            .map(|a| a.kind.as_str())
+            .unwrap_or_default();
+        if api::chat_search_kind_of(&m.kind, &m.text) != kind
+            && api::chat_search_kind_of(att_kind, &m.text) != kind
+            && api::chat_search_kind_of(&local_effective_msg_type(m), &m.text) != kind
+        {
+            return false;
+        }
+    }
+    if let Some(s) = sender {
+        let s = s.trim();
+        if s == "me" {
+            if !m.mine {
+                return false;
+            }
+        } else if m.mine || (m.sender_uid != s && m.sender != s) {
+            return false;
+        }
+    }
+    if let Some(from) = from_ts {
+        if m.ts < from {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
     let trimmed = q.trim().to_string();
     let prepared = store.update(cx, |s, cx| {
@@ -6686,20 +6740,31 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
             return None;
         }
         s.chat_search_q = q;
-        if trimmed.is_empty() {
+        if trimmed.is_empty() && !s.chat_search_has_filters() {
             s.chat_search_hits.clear();
             s.chat_search_idx = 0;
             cx.notify();
             return None;
         }
         let tid = s.active.clone()?;
+        let kind = s.chat_search_kind;
+        let sender = s.chat_search_sender.clone();
+        let time = s.chat_search_time;
+        let from_ts = time.to_from_ts(now_ms());
         cx.notify();
-        Some((s.session_gen, tid, s.messages.clone()))
+        Some((
+            s.session_gen,
+            tid,
+            s.messages.clone(),
+            kind,
+            sender,
+            time,
+            from_ts,
+        ))
     });
-    let Some((sess_gen, tid, local_msgs)) = prepared else {
+    let Some((sess_gen, tid, local_msgs, kind, sender, time_range, from_ts)) = prepared else {
         return;
     };
-    let q_lower = trimmed.to_lowercase();
 
     cx.spawn(async move |cx: &mut AsyncApp| {
         // Debounce 140ms tránh bắn truy vấn SQLite trên từng phím gõ khi tìm trong hội thoại.
@@ -6711,6 +6776,9 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
             s.logged_in
                 && s.session_gen == sess_gen
                 && s.chat_search_q.trim() == trimmed
+                && s.chat_search_kind == kind
+                && s.chat_search_sender == sender
+                && s.chat_search_time == time_range
                 && s.active.as_deref() == Some(tid.as_str())
         });
         if !still_same {
@@ -6718,10 +6786,16 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
         }
         let tid_bg = tid.clone();
         let trimmed_bg = trimmed.clone();
+        let sender_bg = sender.clone();
+        // Chỉ đổi bộ lọc (không gõ từ khoá): chỉ cập nhật danh sách kết quả,
+        // không tự nhảy tới tin đầu — người dùng tự bấm chọn tin muốn xem.
+        let jump_to_first = !trimmed.is_empty();
         let hits = spawn_bg(async move {
-            let mut hits = api::search_messages(Some(&tid_bg), &trimmed_bg, 60).await;
+            let mut hits =
+                api::search_messages_filtered(&tid_bg, &trimmed_bg, kind, sender_bg.as_deref(), from_ts, None, 100)
+                    .await;
             for m in local_msgs.iter().rev() {
-                if !m.text.to_lowercase().contains(&q_lower) {
+                if !local_msg_matches_filter(m, &trimmed_bg, kind, sender_bg.as_deref(), from_ts) {
                     continue;
                 }
                 let dup = hits.iter().any(|h| {
@@ -6738,10 +6812,12 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
                         text: m.text.clone(),
                         ts: m.ts,
                         mine: m.mine,
+                        msg_type: local_effective_msg_type(m),
                     });
                 }
             }
             hits.sort_by(|a, b| b.ts.cmp(&a.ts));
+            hits.truncate(200);
             hits
         })
         .await
@@ -6751,11 +6827,18 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
             if !s.logged_in
                 || s.session_gen != sess_gen
                 || s.chat_search_q.trim() != trimmed
+                || s.chat_search_kind != kind
+                || s.chat_search_sender != sender
+                || s.chat_search_time != time_range
                 || s.active.as_deref() != Some(tid.as_str())
             {
                 return None;
             }
-            let first = hits.first().cloned();
+            let first = if jump_to_first {
+                hits.first().cloned()
+            } else {
+                None
+            };
             s.chat_search_hits = hits;
             s.chat_search_idx = 0;
             cx.notify();
@@ -6766,6 +6849,45 @@ pub fn run_chat_search(store: Entity<AppStore>, q: String, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Áp bộ lọc tìm kiếm trong hội thoại mới rồi chạy lại tìm kiếm ngay với từ
+/// khoá hiện tại (kể cả khi từ khoá rỗng) (#210).
+pub fn apply_chat_search_filter(
+    store: Entity<AppStore>,
+    kind: api::ChatSearchKind,
+    sender: Option<String>,
+    time: api::ChatSearchTimeRange,
+    cx: &mut App,
+) {
+    let q = store.update(cx, |s, cx| {
+        s.chat_search_kind = kind;
+        s.chat_search_sender = sender;
+        s.chat_search_time = time;
+        s.chat_search_open = true;
+        cx.notify();
+        s.chat_search_q.clone()
+    });
+    if !store.read(cx).logged_in {
+        return;
+    }
+    run_chat_search(store, q, cx);
+}
+
+/// Xoá cả 3 bộ lọc tìm kiếm trong hội thoại về mặc định rồi chạy lại tìm kiếm
+/// với từ khoá hiện tại trong 1 thao tác (#210).
+pub fn clear_chat_search_filters(store: Entity<AppStore>, cx: &mut App) {
+    let q = store.update(cx, |s, cx| {
+        s.chat_search_kind = api::ChatSearchKind::All;
+        s.chat_search_sender = None;
+        s.chat_search_time = api::ChatSearchTimeRange::Any;
+        cx.notify();
+        s.chat_search_q.clone()
+    });
+    if !store.read(cx).logged_in {
+        return;
+    }
+    run_chat_search(store, q, cx);
 }
 
 /// Chỉ số kết quả tìm kiếm kế tiếp với wrap-around; `None` khi chưa có kết quả.
@@ -9389,7 +9511,8 @@ mod wire_chunk_tests {
 
 #[cfg(test)]
 mod search_index_tests {
-    use super::next_search_index;
+    use super::{local_msg_matches_filter, next_search_index};
+    use crate::api::{ChatSearchKind, Message};
 
     #[test]
     fn next_search_index_wraps_around() {
@@ -9399,6 +9522,87 @@ mod search_index_tests {
         assert_eq!(next_search_index(0, 3, -1), Some(2));
         assert_eq!(next_search_index(0, 1, 1), Some(0));
         assert_eq!(next_search_index(1, 4, -1), Some(0));
+    }
+
+    fn msg(text: &str, kind: &str, mine: bool, sender_uid: &str, ts: i64) -> Message {
+        Message {
+            text: text.into(),
+            kind: kind.into(),
+            mine,
+            sender_uid: sender_uid.into(),
+            sender: if mine { String::new() } else { "An".into() },
+            ts,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn local_msg_matches_filter_combines_query_kind_sender_and_time() {
+        let file = msg("bao cao.pdf", "share.file", false, "222", 5000);
+        let photo = msg("bao cao anh", "chat.photo.msg", false, "222", 5000);
+        let mine_file = msg("bao cao.pdf", "share.file", true, "", 5000);
+        let old_file = msg("bao cao.pdf", "share.file", false, "222", 1000);
+
+        // Đủ cả query + kind + sender + mốc thời gian mới khớp.
+        assert!(local_msg_matches_filter(
+            &file,
+            "bao cao",
+            ChatSearchKind::File,
+            Some("222"),
+            Some(2000)
+        ));
+        assert!(!local_msg_matches_filter(
+            &photo,
+            "bao cao",
+            ChatSearchKind::File,
+            Some("222"),
+            Some(2000)
+        ));
+        assert!(!local_msg_matches_filter(
+            &mine_file,
+            "bao cao",
+            ChatSearchKind::File,
+            Some("222"),
+            Some(2000)
+        ));
+        assert!(!local_msg_matches_filter(
+            &old_file,
+            "bao cao",
+            ChatSearchKind::File,
+            Some("222"),
+            Some(2000)
+        ));
+        assert!(!local_msg_matches_filter(
+            &file,
+            "khong co",
+            ChatSearchKind::File,
+            Some("222"),
+            Some(2000)
+        ));
+        // "me" so khớp tin của mình; lọc thuần không query vẫn khớp theo kind.
+        assert!(local_msg_matches_filter(
+            &mine_file,
+            "",
+            ChatSearchKind::File,
+            Some("me"),
+            None
+        ));
+        assert!(local_msg_matches_filter(
+            &photo,
+            "",
+            ChatSearchKind::Photo,
+            None,
+            None
+        ));
+        // Link suy từ URL trong nội dung chữ.
+        let link = msg("xem https://a.b/c", "webchat", false, "222", 5000);
+        assert!(local_msg_matches_filter(
+            &link,
+            "",
+            ChatSearchKind::Link,
+            Some("222"),
+            None
+        ));
     }
 }
 

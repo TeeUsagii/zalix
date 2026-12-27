@@ -231,6 +231,10 @@ pub struct AppStore {
     pub chat_search_q: String,
     pub chat_search_hits: Vec<api::SearchHit>,
     pub chat_search_idx: usize,
+    pub chat_search_kind: api::ChatSearchKind,
+    /// `None` = tất cả, `Some("me")` = chính mình, `Some(uid)` = thành viên cụ thể.
+    pub chat_search_sender: Option<String>,
+    pub chat_search_time: api::ChatSearchTimeRange,
     pub uploads: HashMap<String, (i64, i64)>,
     pub react_at: (f64, f64),
     pub quick_react_code: String,
@@ -538,6 +542,9 @@ impl AppStore {
             chat_search_q: String::new(),
             chat_search_hits: Vec::new(),
             chat_search_idx: 0,
+            chat_search_kind: api::ChatSearchKind::default(),
+            chat_search_sender: None,
+            chat_search_time: api::ChatSearchTimeRange::default(),
             uploads: HashMap::new(),
             react_at: (0.0, 0.0),
             quick_react_code,
@@ -1149,10 +1156,7 @@ impl AppStore {
         self.flash_ts = 0;
         self.lightbox = None;
 
-        self.chat_search_open = false;
-        self.chat_search_q.clear();
-        self.chat_search_hits.clear();
-        self.chat_search_idx = 0;
+        self.reset_chat_search();
         self.search.clear();
         self.search_open = false;
         self.global_msg_search_hits.clear();
@@ -1241,6 +1245,25 @@ impl AppStore {
 
     pub fn lang(&self) -> Lang {
         Lang::from_code(&self.shell_settings.lang)
+    }
+
+    /// `true` khi có ít nhất 1 bộ lọc tìm kiếm trong hội thoại đang bật (#210).
+    pub fn chat_search_has_filters(&self) -> bool {
+        self.chat_search_kind != api::ChatSearchKind::All
+            || self.chat_search_sender.is_some()
+            || self.chat_search_time != api::ChatSearchTimeRange::Any
+    }
+
+    /// Reset sạch tìm kiếm trong hội thoại: đóng thanh tìm kiếm, xoá từ khoá,
+    /// kết quả và cả 3 bộ lọc. Gọi khi đóng tìm kiếm, đổi hội thoại, đăng xuất.
+    pub fn reset_chat_search(&mut self) {
+        self.chat_search_open = false;
+        self.chat_search_q.clear();
+        self.chat_search_hits.clear();
+        self.chat_search_idx = 0;
+        self.chat_search_kind = api::ChatSearchKind::All;
+        self.chat_search_sender = None;
+        self.chat_search_time = api::ChatSearchTimeRange::Any;
     }
 
     pub fn active_thread(&self) -> Option<&api::Thread> {
