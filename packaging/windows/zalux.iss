@@ -39,15 +39,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\..\target\release\zalix.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\assets\zalux.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\assets\zalux.ico"; DestDir: "{app}"; DestName: "zalix.ico"; Flags: ignoreversion
 Source: "..\..\assets\zalux.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\zalix-windows-x64\bin\ffmpeg.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\..\dist\zalix-windows-x64\bin\ffprobe.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\..\dist\zalix-windows-x64\bin\FFMPEG-LICENSE.txt"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
-Name: "{autoprograms}\Zalix"; Filename: "{app}\zalix.exe"; IconFilename: "{app}\zalux.ico"; AppUserModelID: "me.zalux.desktop"
-Name: "{autodesktop}\Zalix"; Filename: "{app}\zalix.exe"; IconFilename: "{app}\zalux.ico"; AppUserModelID: "me.zalux.desktop"; Tasks: desktopicon
+Name: "{autoprograms}\Zalix"; Filename: "{app}\zalix.exe"; IconFilename: "{app}\zalix.ico"; AppUserModelID: "me.zalux.desktop"
+Name: "{autodesktop}\Zalix"; Filename: "{app}\zalix.exe"; IconFilename: "{app}\zalix.ico"; AppUserModelID: "me.zalux.desktop"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\me.zalux.desktop"; ValueType: string; ValueName: "DisplayName"; ValueData: "Zalix"; Flags: uninsdeletekey
