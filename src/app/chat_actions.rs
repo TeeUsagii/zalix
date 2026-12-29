@@ -8498,7 +8498,7 @@ pub fn download_msg_media(store: Entity<AppStore>, idx: usize, cx: &mut App) {
         .unwrap_or_default();
     let cluster_label = {
         let ts = chrono_like_stamp();
-        let mut label = format!("Zalux {thread_name} {ts}");
+        let mut label = format!("Zalix {thread_name} {ts}");
         label = label
             .chars()
             .map(|c| match c {

@@ -521,7 +521,7 @@ fn show(req: &NotificationRequest) {
 
     let mut n = Notification::new();
     n.app_id(WINDOWS_AUMID)
-        .appname("Zalux")
+        .appname("Zalix")
         .summary(&req.title)
         .body(&req.body);
 
@@ -731,7 +731,7 @@ fn show(req: &NotificationRequest) {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn show_legacy(title: &str, body: &str) {
     let _ = notify_rust::Notification::new()
-        .appname("Zalux")
+        .appname("Zalix")
         .summary(title)
         .body(body)
         .show();
@@ -855,7 +855,7 @@ pub fn notify_incoming_call(call_id: String, caller: String, video: bool, is_gro
             );
             let mut n = notify_rust::Notification::new();
             n.app_id(WINDOWS_AUMID);
-            n.appname("Zalux").summary(&title).body(body);
+            n.appname("Zalix").summary(&title).body(body);
             if let Ok(handle) = n.show() {
                 let _ = handle.wait_for_response(|resp: &notify_rust::NotificationResponse| {
                     if matches!(
@@ -892,7 +892,7 @@ pub fn notify_incoming_call(call_id: String, caller: String, video: bool, is_gro
                 "Open the floating call window to answer or decline.",
             );
             let _ = notify_rust::Notification::new()
-                .appname("Zalux")
+                .appname("Zalix")
                 .summary(&title)
                 .body(body)
                 .show();

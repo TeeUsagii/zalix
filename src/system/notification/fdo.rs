@@ -240,7 +240,7 @@ pub(super) fn show(notice: &Notice<'_>, target: Target) -> Option<u32> {
             Some(IFACE),
             "Notify",
             &(
-                "Zalux",
+                "Zalix",
                 notice.replaces_id,
                 "",
                 notice.summary,

@@ -880,8 +880,8 @@ pub fn handle_event(store: &Entity<AppStore>, ev: &str, payload: Value, cx: &mut
                     let msg = if holder.is_empty() {
                         i18n::t(
                             lang,
-                            "Camera đang được dùng ở một cửa sổ Zalux khác.",
-                            "Camera is currently in use by another Zalux window.",
+                            "Camera đang được dùng ở một cửa sổ Zalix khác.",
+                            "Camera is currently in use by another Zalix window.",
                         )
                         .to_string()
                     } else if lang.is_en() {
@@ -894,8 +894,8 @@ pub fn handle_event(store: &Entity<AppStore>, ev: &str, payload: Value, cx: &mut
                     let msg = if holder.is_empty() {
                         i18n::t(
                             lang,
-                            "Micro đang được dùng ở một cửa sổ Zalux khác.",
-                            "Microphone is currently in use by another Zalux window.",
+                            "Micro đang được dùng ở một cửa sổ Zalix khác.",
+                            "Microphone is currently in use by another Zalix window.",
                         )
                         .to_string()
                     } else if lang.is_en() {

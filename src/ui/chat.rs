@@ -1,5 +1,5 @@
 //! Khung hội thoại trung tâm (`ChatPaneView`) thuần GPUI:
-//! - Màn hình trống (logo Zalux + lời chào song ngữ) khi chưa chọn hội thoại.
+//! - Màn hình trống (logo Zalix + lời chào song ngữ) khi chưa chọn hội thoại.
 //! - Header hội thoại: avatar + tên + trạng thái (online / last seen / đang nhập / sĩ số nhóm),
 //!   nút Gọi thoại, Gọi video, Tìm trong hội thoại, Bật/tắt Panel Thông tin, Menu hội thoại (`⋮`).
 //! - Thanh tìm kiếm trong hội thoại (`chat_search_open`) với `gpui_component::input::Input`,
@@ -1371,17 +1371,6 @@ impl ChatPaneView {
                     .map(super::wallpaper::background),
             )
             .child(stream_stage)
-            .when_some(pinned_bar, |el, bar| {
-                // Thanh ghim nổi dạng glass pill trên mép trên khung nền (không dính mép, không đẩy layout).
-                el.child(
-                    div()
-                        .absolute()
-                        .top(px(6.0))
-                        .left(px(12.0))
-                        .right(px(12.0))
-                        .child(bar),
-                )
-            })
             .when_some(search_bar, |el, bar| {
                 // Thanh tìm Ctrl+F phủ nổi tuyệt đối trên khung chat: KHÔNG chiếm chiều cao
                 // layout nên `chat_canvas` không bị đẩy xuống mỗi khi mở/đóng tìm kiếm.
@@ -1431,6 +1420,17 @@ impl ChatPaneView {
             })
             .child(header)
             .when_some(e2ee_banner, |el, bar| el.child(bar))
+            .when_some(pinned_bar, |el, bar| {
+                el.child(
+                    div()
+                        .w_full()
+                        .px(px(12.0))
+                        .pt(px(4.0))
+                        .pb(px(6.0))
+                        .flex_shrink_0()
+                        .child(bar),
+                )
+            })
             .child(chat_canvas);
 
         if chat_menu_open {
@@ -3230,6 +3230,7 @@ impl ChatPaneView {
             .border_1()
             .border_color(pal.specular_elevated)
             .shadow(pal.card_shadow())
+            .occlude()
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -3242,9 +3243,8 @@ impl ChatPaneView {
             let mut drop = div()
                 .id("pinned-expanded-list")
                 .absolute()
-                // Thanh ghim là lớp phủ nổi trên mép trên khung nền nên dropdown bắt đầu
-                // ngay dưới thanh ghim thay vì bị thanh phủ mất hàng đầu.
-                .top(px(54.0))
+                // Thanh ghim nằm ngay phía trên `chat_canvas` nên dropdown mở sát mép trên `chat_canvas`.
+                .top(px(4.0))
                 .left(px(12.0))
                 .right(px(12.0))
                 .occlude()

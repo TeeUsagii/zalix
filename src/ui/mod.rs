@@ -1,4 +1,4 @@
-//! Root GPUI Shell và điều phối toàn bộ giao diện Zalux (3-pane + Login + Overlays + Cửa sổ cuộc gọi).
+//! Root GPUI Shell và điều phối toàn bộ giao diện Zalix (3-pane + Login + Overlays + Cửa sổ cuộc gọi).
 
 #![deny(clippy::disallowed_methods)]
 
@@ -139,7 +139,7 @@ pub(crate) fn should_resize_window_on_login(
     !cur_maximized && !want_maximized && (cur_w < 500.0 || cur_h < 560.0)
 }
 
-/// Cửa sổ chính của Zalux trên GPUI: chuyển đổi mượt giữa màn Đăng nhập QR và
+/// Cửa sổ chính của Zalix trên GPUI: chuyển đổi mượt giữa màn Đăng nhập QR và
 /// Shell 3-pane, đồng thời gắn toàn bộ overlay tầng gốc.
 pub struct RootShell {
     store: Entity<AppStore>,
@@ -1834,7 +1834,7 @@ impl Render for RootShell {
         let is_rail_bottom = !is_mobile
             && rail_pos == crate::system::window_state::NavRailPosition::Bottom;
         let bottom_dock_reserve = if is_rail_bottom {
-            rail::BOTTOM_DOCK_HEIGHT + theme::GLASS_METRICS.island_gap
+            rail::BOTTOM_DOCK_HEIGHT + 12.0
         } else {
             0.0
         };
@@ -2698,8 +2698,7 @@ impl Render for RootShell {
                 div()
                     .w_full()
                     .px(px(outer_pad))
-                    .pt(px(island_gap))
-                    .pb(px(outer_pad))
+                    .py(px(6.0))
                     .flex_shrink_0()
                     .child(rail::render_rail(&self.store, window, cx)),
             );

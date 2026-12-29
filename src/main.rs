@@ -1104,10 +1104,10 @@ fn main() {
                 KeyBinding::new("ctrl-cmd-f", ToggleActiveWindowFullScreen, None),
             ]);
             cx.set_menus(vec![
-                Menu::new("Zalux").items([
+                Menu::new("Zalix").items([
                     MenuItem::action("Settings…", OpenSettings),
                     MenuItem::separator(),
-                    MenuItem::action("Quit Zalux", QuitNow),
+                    MenuItem::action("Quit Zalix", QuitNow),
                 ]),
                 Menu::new("Edit").items([
                     MenuItem::os_action("Undo", gpui_component::input::Undo, OsAction::Undo),

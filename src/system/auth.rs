@@ -40,7 +40,7 @@ impl NativeAuth for SystemAuth {
         let result = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()
             .and_then(|verifier| unsafe {
                 verifier.RequestVerificationForWindowAsync::<IAsyncOperation<UserConsentVerificationResult>>(
-                    HWND(self.hwnd as *mut _), &HSTRING::from("Zalux"),
+                    HWND(self.hwnd as *mut _), &HSTRING::from("Zalix"),
                 )
             })
             .and_then(|operation| operation.join());
@@ -70,7 +70,7 @@ impl NativeAuth for SystemAuth {
         unsafe {
             context.evaluatePolicy_localizedReason_reply(
                 policy,
-                &NSString::from_str("Unlock Zalux"),
+                &NSString::from_str("Unlock Zalix"),
                 &reply,
             );
         }

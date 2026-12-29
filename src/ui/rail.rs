@@ -1,4 +1,4 @@
-//! Thanh điều hướng dọc 64px bên trái của Zalux (GPUI).
+//! Thanh điều hướng dọc 64px bên trái của Zalix (GPUI).
 //!
 //! - Trên cùng: Avatar chính mình (`42×42` tròn + chấm online xanh `10px`) bấm mở thẻ hồ sơ cá nhân
 //!   qua `social_actions::open_person_card`.
@@ -7,7 +7,7 @@
 //!   1: Bạn bè (`UserPlus` — tự nạp danh bạ & lời mời khi bấm)
 //!   2: Thông báo (`Bell` + huy hiệu đỏ thông báo chưa xem — tự nạp thông báo khi bấm)
 //!   4: Thùng rác (`Trash` + huy hiệu phụ số tin trong thùng rác — tự làm mới bộ đệm khi bấm)
-//! - Dưới cùng: `flex_1()` spacer, lối tắt **Tài liệu của tôi** (`Cloud`) rồi nút **Thiết lập Zalux** (`Settings`), cùng cỡ 42×42 bo 11px.
+//! - Dưới cùng: `flex_1()` spacer, lối tắt **Tài liệu của tôi** (`Cloud`) rồi nút **Thiết lập Zalix** (`Settings`), cùng cỡ 42×42 bo 11px.
 
 use std::rc::Rc;
 use std::sync::{Mutex, OnceLock};
@@ -33,7 +33,7 @@ use crate::ui::icons::{IconKind, icon, icon_state};
 use crate::ui::theme::{GLASS_METRICS, GLASS_RADII, Palette, hex, hexa, palette};
 
 /// Chiều cao thanh Floating Dock khi đặt Navigation Rail ở dưới cùng.
-pub const BOTTOM_DOCK_HEIGHT: f32 = 54.0;
+pub const BOTTOM_DOCK_HEIGHT: f32 = 46.0;
 
 /// 4 tab thanh điều hướng trái: Tin nhắn · Bạn bè · Thông báo · Thùng rác.
 #[allow(dead_code)]
@@ -120,11 +120,19 @@ fn rail_nav_btn(
     };
     let _ = radius_px;
 
+    let is_bottom = pos == NavRailPosition::Bottom;
+    let btn_sz = if is_bottom { 36.0 } else { 40.0 };
+    let eff_icon_size = if is_bottom {
+        (icon_size - 2.0).max(16.0)
+    } else {
+        icon_size
+    };
+
     let mut btn = div()
         .id(id)
         .relative()
-        .size(px(40.0))
-        .rounded(px(GLASS_RADII.card))
+        .size(px(btn_sz))
+        .rounded(px(if is_bottom { 10.0 } else { GLASS_RADII.card }))
         .bg(bg)
         .border_1()
         .border_color(border)
@@ -161,15 +169,15 @@ fn rail_nav_btn(
                 NavRailPosition::Bottom => div()
                     .absolute()
                     .bottom(px(-1.0))
-                    .left(px(11.0))
-                    .w(px(16.0))
-                    .h(px(3.0))
+                    .left(px(10.0))
+                    .w(px(14.0))
+                    .h(px(2.5))
                     .rounded_full()
                     .bg(pal.accent),
             };
             d.child(indicator)
         })
-        .child(icon_state(kind, active, icon_size, icon_color));
+        .child(icon_state(kind, active, eff_icon_size, icon_color));
 
     if let Some(label) = badge {
         if subtle_badge {
@@ -275,12 +283,15 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
     let st_me = store.clone();
     let me_ring = pal.specular_elevated;
     let me_tip = SharedString::from(display_name.clone());
+    let is_bottom_dock = rail_pos == NavRailPosition::Bottom;
+    let me_box_sz = if is_bottom_dock { 32.0 } else { 38.0 };
+    let me_av_sz = if is_bottom_dock { 30.0 } else { 36.0 };
     let me_btn = div()
         .id("rail-me")
         .relative()
-        .size(px(38.0))
-        .when(rail_pos == NavRailPosition::Bottom, |d| d.mr(px(4.0)))
-        .when(rail_pos != NavRailPosition::Bottom, |d| d.mb(px(6.0)))
+        .size(px(me_box_sz))
+        .when(is_bottom_dock, |d| d.mr(px(4.0)))
+        .when(!is_bottom_dock, |d| d.mb(px(6.0)))
         .rounded_full()
         .border_1()
         .border_color(me_ring)
@@ -321,7 +332,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
             store,
             &avatar,
             &display_name,
-            36.0,
+            me_av_sz,
             false,
             pal,
             cx,
@@ -490,7 +501,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         },
     );
 
-    // Dưới cùng: nút Thiết lập Zalux (42×42 bo 11px)
+    // Dưới cùng: nút Thiết lập Zalix (42×42 bo 11px)
     // Khi có phiên bản mới: chấm accent 9px góc trên-phải với quầng sáng nhấp nháy lan tỏa
     // để nổi bật từ xa; hover hiện tooltip phiên bản mới, bấm vào nhảy thẳng tab Hệ thống.
     let st_settings = store.clone();
@@ -506,24 +517,34 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
     };
     let (set_bg, set_border, set_icon_color, set_hover_bg) = if settings_open {
         (
-            pal.accent_soft,
-            pal.accent_border,
+            if pal.is_dark {
+                pal.interactive_active
+            } else {
+                pal.elevated_bg
+            },
+            pal.specular_elevated,
             pal.accent_fg,
-            pal.accent_soft,
+            if pal.is_dark {
+                pal.interactive_active
+            } else {
+                pal.elevated_bg
+            },
         )
     } else {
         (
-            pal.interactive_bg,
-            pal.specular_border,
+            gpui::transparent_black(),
+            gpui::transparent_black(),
             pal.text2,
             pal.interactive_hover,
         )
     };
+    let set_sz = if is_bottom_dock { 36.0 } else { 40.0 };
+    let set_icon_sz = if is_bottom_dock { 18.0 } else { 20.0 };
     let mut btn_settings = div()
         .id("rail-btn-settings")
         .relative()
-        .size(px(40.0))
-        .rounded(px(GLASS_RADII.card))
+        .size(px(set_sz))
+        .rounded(px(if is_bottom_dock { 10.0 } else { GLASS_RADII.card }))
         .bg(set_bg)
         .border_1()
         .border_color(set_border)
@@ -547,7 +568,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                 cx.notify();
             });
         })
-        .child(icon_state(IconKind::Settings, settings_open, 20.0, set_icon_color));
+        .child(icon_state(IconKind::Settings, settings_open, set_icon_sz, set_icon_color));
 
     if has_update_notice {
         let dot_color = if update_ready {
@@ -605,8 +626,8 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                 div()
                     .id("main-rail")
                     .h(px(BOTTOM_DOCK_HEIGHT))
-                    .px(px(12.0))
-                    .rounded(px(18.0))
+                    .px(px(10.0))
+                    .rounded(px(16.0))
                     .bg(pal.island_bg)
                     .border_1()
                     .border_color(pal.specular_border)
@@ -614,7 +635,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
                     .child(me_btn)
                     .child(tab_chat)
                     .child(tab_contacts)
@@ -623,7 +644,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                     .child(
                         div()
                             .w(px(1.0))
-                            .h(px(22.0))
+                            .h(px(18.0))
                             .mx(px(4.0))
                             .rounded_full()
                             .bg(pal.line_soft),
@@ -1313,7 +1334,7 @@ pub fn render_avatar_menu_popover(
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(outer_pad + BOTTOM_DOCK_HEIGHT + GLASS_METRICS.island_gap))
+                .bottom(px(6.0 + BOTTOM_DOCK_HEIGHT + 6.0))
                 .flex()
                 .justify_center()
                 .child(card)

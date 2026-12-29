@@ -1,4 +1,4 @@
-//! Hệ thống giao diện và bảng màu chủ đề cho Zalux (GPUI).
+//! Hệ thống giao diện và bảng màu chủ đề cho Zalix (GPUI).
 //!
 //! Hỗ trợ **Obsidian Dark**, **OLED Black** và **Light**, chuyển đổi tức thì
 //! cùng với đồng bộ `gpui_component::ThemeMode`.
@@ -366,7 +366,7 @@ pub fn hexa(v: u32, a: f32) -> Hsla {
     c.into()
 }
 
-/// Bảng màu & Design Tokens toàn cục Zalux (Floating Glass Islands).
+/// Bảng màu & Design Tokens toàn cục Zalix (Floating Glass Islands).
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub is_dark: bool,
@@ -588,22 +588,22 @@ pub fn dark_palette() -> Palette {
     };
 
     let canvas_bg = if blur {
-        hexa(0x070a0f, 0.56)
+        hexa(0x05070b, 0.62)
     } else {
-        hex(0x070a0f)
+        hex(0x05070b)
     };
     let island_bg = if blur {
-        hexa(0x1b212e, 0.84)
+        hexa(0x1c2331, 0.86)
     } else {
-        hex(0x181e29)
+        hex(0x19202c)
     };
     let elevated_bg = if blur {
-        hexa(0x1a1f2a, 0.96)
+        hexa(0x1b212e, 0.96)
     } else {
-        hex(0x1c2230)
+        hex(0x1d2433)
     };
-    let specular_border = hexa(0xffffff, if blur { 0.12 } else { 0.11 });
-    let specular_elevated = hexa(0xffffff, if blur { 0.17 } else { 0.16 });
+    let specular_border = hexa(0xffffff, if blur { 0.13 } else { 0.12 });
+    let specular_elevated = hexa(0xffffff, if blur { 0.18 } else { 0.17 });
 
     Palette {
         is_dark: true,
@@ -767,22 +767,22 @@ pub fn light_palette() -> Palette {
     };
 
     let canvas_bg = if blur {
-        hexa(0xdce3ee, 0.68)
+        hexa(0xd5dde9, 0.72)
     } else {
-        hex(0xdce3ee)
+        hex(0xd5dde9)
     };
     let island_bg = if blur {
-        hexa(0xffffff, 0.82)
+        hexa(0xffffff, 0.86)
     } else {
-        hex(0xf9fbfe)
+        hex(0xfbfcfe)
     };
     let elevated_bg = if blur {
         hexa(0xfafcff, 0.96)
     } else {
         hex(0xfafcff)
     };
-    let specular_border = hexa(0x0f172a, 0.09);
-    let specular_elevated = hexa(0x0f172a, 0.13);
+    let specular_border = hexa(0x0f172a, 0.10);
+    let specular_elevated = hexa(0x0f172a, 0.14);
 
     Palette {
         is_dark: false,

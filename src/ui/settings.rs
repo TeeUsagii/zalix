@@ -366,7 +366,7 @@ fn is_redundant_release_heading(
     let is_decorative = |tok: &str| {
         matches!(
             tok,
-            "zalux" | "release" | "releases" | "phiên" | "bản" | "version" | "v" | "changelog"
+            "zalix" | "zalux" | "release" | "releases" | "phiên" | "bản" | "version" | "v" | "changelog"
         ) || (tok.len() == 4 && tok.bytes().all(|b| b.is_ascii_digit()))
             || (tok.len() == 2 && tok.bytes().all(|b| b.is_ascii_digit()))
     };
@@ -6621,8 +6621,8 @@ impl SettingsModalView {
                     ),
                     t(
                         lang,
-                        "Tự mở Zalux khi bạn đăng nhập máy tính",
-                        "Launch Zalux automatically when you sign in",
+                        "Tự mở Zalix khi bạn đăng nhập máy tính",
+                        "Launch Zalix automatically when you sign in",
                     ),
                     cfg.autostart,
                     false,
@@ -6853,8 +6853,8 @@ impl SettingsModalView {
                         .whitespace_nowrap()
                         .child(t(
                             lang,
-                            "Zalux là dự án độc lập, không liên kết với VNG / Zalo.",
-                            "Zalux is an independent project, not affiliated with VNG / Zalo.",
+                            "Zalix là dự án độc lập, không liên kết với VNG / Zalo.",
+                            "Zalix is an independent project, not affiliated with VNG / Zalo.",
                         )),
                 )
                 .child(

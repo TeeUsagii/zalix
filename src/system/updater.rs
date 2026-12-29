@@ -1132,9 +1132,9 @@ fn apply_macos_bundle_swap_and_relaunch(
             };
             let _ = fs::remove_dir_all(&extract_dir);
             match rollback {
-                Ok(()) => Err(format!("Không thể lên lịch mở lại Zalux: {err}")),
+                Ok(()) => Err(format!("Không thể lên lịch mở lại Zalix: {err}")),
                 Err(rb) => Err(format!(
-                    "Không thể lên lịch mở lại Zalux ({err}) hoặc khôi phục bản cũ ({rb})"
+                    "Không thể lên lịch mở lại Zalix ({err}) hoặc khôi phục bản cũ ({rb})"
                 )),
             }
         }
