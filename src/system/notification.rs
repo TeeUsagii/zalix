@@ -435,10 +435,10 @@ fn show(req: &NotificationRequest) {
 /// AppUserModelID cố định của Zalux trên Windows (dùng chung cho HKCU registry,
 /// shortcut Start Menu Inno Setup và Windows Toast notifications).
 #[cfg(target_os = "windows")]
-pub const WINDOWS_AUMID: &str = "me.zalux.desktop";
+pub const WINDOWS_AUMID: &str = "me.zalix.desktop";
 
-/// Đăng ký AppUserModelID trong HKCU (`Software\Classes\AppUserModelId\me.zalux.desktop`)
-/// với `DisplayName = "Zalux"` + `IconUri` trỏ tới `zalux.png` và gọi
+/// Đăng ký AppUserModelID trong HKCU (`Software\Classes\AppUserModelId\me.zalix.desktop`)
+/// với `DisplayName = "Zalix"` + `IconUri` trỏ tới `zalix.png` và gọi
 /// `SetCurrentProcessExplicitAppUserModelID`. Không cần quyền quản trị, hoạt động cho cả
 /// bản cài đặt Setup lẫn bản Portable `.zip`.
 #[cfg(target_os = "windows")]
@@ -455,7 +455,7 @@ pub fn ensure_windows_aumid_registered() {
 
     let data_dir = super::window_state::shell_data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
-    let icon_path = data_dir.join("zalux.png");
+    let icon_path = data_dir.join("zalix.png");
     let embedded_icon = include_bytes!("../../assets/zalux.png");
     let needs_write = std::fs::metadata(&icon_path)
         .map(|m| m.len() != embedded_icon.len() as u64)
@@ -496,7 +496,7 @@ pub fn ensure_windows_aumid_registered() {
                 );
             }
         };
-        set_sz("DisplayName", "Zalux");
+        set_sz("DisplayName", "Zalix");
         if let Some(icon_str) = icon_path.to_str() {
             set_sz("IconUri", icon_str);
         }
