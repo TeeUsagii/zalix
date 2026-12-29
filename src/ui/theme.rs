@@ -751,7 +751,7 @@ pub fn light_palette() -> Palette {
     };
     let rail_ink = contrast_ink_rgb(rail_rgb);
     let mine_rgb = if is_default {
-        0xe3f0ff
+        0xe6f1ff
     } else {
         mix_rgb(0xffffff, acc_rgb, 0.14)
     };
@@ -825,7 +825,7 @@ pub fn light_palette() -> Palette {
         accent: hex(acc_rgb),
         accent2: hex(acc2_rgb),
         accent_fg: hex(acc_fg_rgb),
-        accent_soft: hexa(acc_rgb, 0.12),
+        accent_soft: hexa(acc_rgb, 0.114),
         accent_border: hexa(acc_rgb, 0.28),
         accent_ink: hex(ink_rgb),
         accent_grad_start: hex(g0),
