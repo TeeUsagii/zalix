@@ -27,12 +27,12 @@ use crate::api;
 use crate::app::{AppEvent, AppStore, media_cache};
 use crate::i18n::{self, Lang};
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hex, hexa};
+use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa};
 
 #[allow(unused_imports)]
 pub use crate::ui::media::{MediaKind, MediaSrc, media_src};
 
-/// Thanh cuộn dọc chuẩn đồng bộ sáng/tối dùng chung cho mọi khung danh sách GPUI
+/// Thanh cuộn dọc overlay siêu mảnh đồng bộ kính sáng/tối dùng chung cho mọi khung danh sách GPUI
 /// (`ScrollHandle`, `ListState`, `UniformListScrollHandle`).
 pub fn vertical_scrollbar<H: ScrollbarHandle + Clone>(
     id: impl Into<ElementId>,
@@ -40,23 +40,23 @@ pub fn vertical_scrollbar<H: ScrollbarHandle + Clone>(
     pal: Palette,
 ) -> Scrollbar {
     let thumb_bg = if pal.is_dark {
-        hexa(0x94a3b8, 0.34)
+        hexa(0xffffff, 0.18)
     } else {
-        hexa(0x64748b, 0.30)
+        hexa(0x0f172a, 0.16)
     };
     let thumb_hover = if pal.is_dark {
-        hexa(0xcbd5e1, 0.56)
+        hexa(0xffffff, 0.36)
     } else {
-        hexa(0x475569, 0.52)
+        hexa(0x0f172a, 0.32)
     };
     let thumb_active = if pal.is_dark {
-        hexa(0xe2e8f0, 0.72)
+        hexa(0xffffff, 0.52)
     } else {
-        hexa(0x334155, 0.68)
+        hexa(0x0f172a, 0.48)
     };
     Scrollbar::vertical(scroll_handle)
         .id(id)
-        .mode(ScrollbarMode::Always)
+        .mode(ScrollbarMode::Scrolling)
         .styles(move |styles| {
             styles
                 .track(|s| s.bg(gpui::transparent_black()))
@@ -2047,14 +2047,14 @@ pub fn icon_btn(
     let hover_bg = if active {
         pal.accent_soft
     } else {
-        pal.hover_subtle
+        pal.interactive_hover
     };
-    let ico_color = if active { pal.accent_fg } else { pal.muted };
+    let ico_color = if active { pal.accent_fg } else { pal.text2 };
 
     div()
         .id(id)
         .size(px(btn_sz))
-        .rounded(px(9.0))
+        .rounded_full()
         .bg(bg)
         .flex()
         .items_center()
@@ -2078,7 +2078,7 @@ pub fn toast_banner(text: &str, error: bool, pal: Palette) -> AnyElement {
     let border = if error {
         hexa(0xf05d67, 0.48)
     } else {
-        pal.border_strong
+        pal.specular_elevated
     };
     let indicator = if error { pal.danger } else { pal.green };
     let anim_id = SharedString::from(format!("toast-in-{:x}", hash_text_seed(text)));
@@ -2097,11 +2097,11 @@ pub fn toast_banner(text: &str, error: bool, pal: Palette) -> AnyElement {
                 .gap(px(8.0))
                 .px(px(14.0))
                 .py(px(9.0))
-                .rounded(px(11.0))
-                .bg(pal.glass)
+                .rounded(px(GLASS_RADII.popover))
+                .bg(pal.elevated_bg)
                 .border_1()
                 .border_color(border)
-                .shadow_lg()
+                .shadow(pal.elevated_shadow())
                 .max_w(px(460.0))
                 .overflow_hidden()
                 .child(div().size(px(8.0)).rounded_full().bg(indicator).flex_shrink_0())

@@ -35,7 +35,7 @@ use crate::ui::common::{
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::media as m;
 use crate::ui::profile;
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette};
 
 // ---------------------------------------------------------------------------
 // Hỗ trợ thuần dùng chung giữa InfoPanelView, GroupCard & PersonCard
@@ -3685,13 +3685,24 @@ impl Render for InfoPanelView {
             .w(px(info_w))
             .h_full()
             .flex_shrink_0()
-            .bg(pal.bg2)
-            .border_l_1()
-            .border_color(if is_overlay {
-                pal.border_strong
+            .rounded(px(GLASS_RADII.island))
+            .bg(if is_overlay {
+                pal.elevated_bg
             } else {
-                pal.border
+                pal.island_bg
             })
+            .border_1()
+            .border_color(if is_overlay {
+                pal.specular_elevated
+            } else {
+                pal.specular_border
+            })
+            .shadow(if is_overlay {
+                pal.elevated_shadow()
+            } else {
+                pal.island_shadow()
+            })
+            .overflow_hidden()
             .flex()
             .flex_col()
             .child(top_header)
@@ -5304,11 +5315,11 @@ pub fn render_person_card(
         .w(px(440.0_f32.min(max_card_w)))
         .max_w(px(max_card_w))
         .max_h(px(max_card_h))
-        .rounded(px(14.0))
-        .bg(pal.glass)
+        .rounded(px(GLASS_RADII.island))
+        .bg(pal.elevated_bg)
         .border_1()
-        .border_color(pal.border_strong)
-        .shadow_lg()
+        .border_color(pal.specular_elevated)
+        .shadow(pal.elevated_shadow())
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -6892,11 +6903,11 @@ pub fn render_group_card(
         .w(px(390.0_f32.min(max_gc_w)))
         .max_w(px(max_gc_w))
         .max_h(px(max_gc_h))
-        .rounded(px(14.0))
-        .bg(pal.glass)
+        .rounded(px(GLASS_RADII.island))
+        .bg(pal.elevated_bg)
         .border_1()
-        .border_color(pal.border_strong)
-        .shadow_lg()
+        .border_color(pal.specular_elevated)
+        .shadow(pal.elevated_shadow())
         .overflow_hidden()
         .flex()
         .flex_col()

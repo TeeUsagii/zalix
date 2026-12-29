@@ -32,7 +32,7 @@ use crate::system::{SystemManager, sound, window_state};
 use crate::ui::common::{action_btn, modal_backdrop, modal_header, pill_badge, vertical_scrollbar};
 use crate::ui::icons::{IconKind, icon};
 use hotkeys::HotkeyAction;
-use crate::ui::theme::{Palette, hex, hexa, palette, sync_gpui_component_theme};
+use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette, sync_gpui_component_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsTab {
@@ -2777,6 +2777,9 @@ impl SettingsModalView {
         let st_th_dark = self.store.clone();
         let st_th_light = self.store.clone();
         let st_th_sys = self.store.clone();
+        let st_glass_blur = self.store.clone();
+        let cur_glass_blur = cfg.glass_blur;
+        let cur_oled_dark = cfg.oled_dark;
         let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
@@ -2789,10 +2792,10 @@ impl SettingsModalView {
 
         let appearance_group = div()
             .w_full()
-            .rounded(px(12.0))
-            .bg(pal.surface)
+            .rounded(px(GLASS_RADII.card))
+            .bg(pal.interactive_bg)
             .border_1()
-            .border_color(pal.border)
+            .border_color(pal.specular_border)
             .flex()
             .flex_col()
             // 1. Ngôn ngữ giao diện (Tiếng Việt / English)
@@ -2895,6 +2898,32 @@ impl SettingsModalView {
                         },
                     ),
                 ],
+            ))
+            // 2b. Hiệu ứng kính mờ cửa sổ (Window Blur / Glass Transparency — fallback nền đặc an toàn)
+            .child(grouped_toggle_row(
+                "set-glass-blur",
+                IconKind::Sparkles,
+                t(lang, "Hiệu ứng kính mờ", "Glass blur transparency"),
+                if cur_oled_dark {
+                    t(
+                        lang,
+                        "Tự tắt khi đang bật Đen thuần OLED để giữ nền đen tuyệt đối",
+                        "Paused while OLED black is active to keep pure black canvas",
+                    )
+                } else {
+                    t(
+                        lang,
+                        "Bật nền kính mờ trong suốt (tắt để dùng nền đặc tối ưu hiển thị)",
+                        "Enable translucent glass backdrop (off uses solid tinted fallback)",
+                    )
+                },
+                cur_glass_blur && !cur_oled_dark,
+                cur_oled_dark,
+                true,
+                pal,
+                move |next, window, cx| {
+                    apply_shell_patch(&st_glass_blur, json!({ "glass_blur": next }), Some(window), cx);
+                },
             ))
             // 3. Hình nền chung: 1 hàng chọn nhanh (Mặc định gạch chéo + 5 mẫu SVG) + nút Chi tiết
             .child({
@@ -7879,7 +7908,7 @@ impl Render for SettingsModalView {
                 .into_any_element()
         };
 
-        let card_radius = px(16.0);
+        let card_radius = px(GLASS_RADII.island);
         let mut card = div()
             .id("settings-modal-card")
             .relative()
@@ -7888,10 +7917,10 @@ impl Render for SettingsModalView {
             .h(px(modal_h))
             .max_h(px(780.0))
             .rounded(card_radius)
-            .bg(pal.glass)
+            .bg(pal.elevated_bg)
             .border_1()
-            .border_color(pal.border_strong)
-            .shadow_lg()
+            .border_color(pal.specular_elevated)
+            .shadow(pal.elevated_shadow())
             .overflow_hidden()
             .opacity(open_p)
             .when(open_p < 1.0, |d| d.mt(px(8.0 * (1.0 - open_p))));

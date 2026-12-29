@@ -2077,16 +2077,10 @@ impl Render for RootShell {
                 .bottom_0()
                 .right_0()
                 .h_full()
+                .when(!is_mobile, |d| d.p(px(theme::GLASS_METRICS.island_gap)))
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .shadow(vec![BoxShadow {
-                    color: theme::hexa(0x000000, if pal.is_dark { 0.52 } else { 0.18 }),
-                    offset: point(px(-10.0), px(0.0)),
-                    blur_radius: px(28.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                }])
                 .child(info::render_info_panel(&self.info))
                 .with_animation(
                     ("overlay-info-drawer-in", info_anim_key),

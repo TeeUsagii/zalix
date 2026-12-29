@@ -40,7 +40,7 @@ use crate::ui::common::{
     render_picker_sticker_img, request_emoji_for_store, vertical_scrollbar_auto,
 };
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hexa, palette};
+use crate::ui::theme::{GLASS_RADII, Palette, hexa, palette};
 
 /// Debounce tìm sticker / GIF (180ms: gõ xong hiện kết quả tức thì không cần Enter).
 const SEARCH_DEBOUNCE_MS: u64 = 180;
@@ -2474,11 +2474,11 @@ impl Render for PickerView {
             .occlude()
             .w(px(w))
             .h(px(h))
-            .rounded(px(14.0))
-            .bg(pal.glass)
+            .rounded(px(GLASS_RADII.popover))
+            .bg(pal.elevated_bg)
             .border_1()
-            .border_color(pal.border_strong)
-            .shadow_lg()
+            .border_color(pal.specular_elevated)
+            .shadow(pal.elevated_shadow())
             .flex()
             .flex_col()
             .overflow_hidden()
