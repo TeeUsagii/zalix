@@ -1,7 +1,8 @@
-//! Hệ thống biểu tượng vector sắc nét (`gpui::svg().data(...)`) dùng chung toàn Zalux.
+//! Hệ thống biểu tượng vector sắc nét (`gpui::svg()`) dùng chung toàn Zalix.
 //!
-//! Bộ biểu tượng SVG 24×24 (`stroke-width="1.8"`, `stroke-linecap="round"`,
-//! `stroke-linejoin="round"`) được raster hoá trực tiếp trên GPU và tô màu theo `text_color(color)`.
+//! Phong cách Phosphor / Fluent Soft Rounded (`stroke-width="1.85"`, `stroke-linecap="round"`,
+//! `stroke-linejoin="round"` trên viewBox `24×24`), hỗ trợ biến thể **Regular** (trạng thái nghỉ)
+//! và **Filled** (trạng thái đang chọn / toggle bật) raster hoá trực tiếp trên GPU.
 
 use std::borrow::Cow;
 
@@ -11,7 +12,7 @@ use gpui::{AnyElement, AssetSource, Hsla, IntoElement, SharedString, Styled, svg
 macro_rules! icon_svg {
     ($body:literal) => {
         concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">"#,
             $body,
             r#"</svg>"#
         )
@@ -683,11 +684,126 @@ fn icon_from_path(path: &str) -> Option<IconKind> {
     })
 }
 
-/// Nguồn tài nguyên tĩnh cho toàn bộ icon SVG Zalux — 0 cấp phát, 0 hash lại mỗi frame.
+/// Biến thể **Filled** (Phosphor / Fluent style) cho các biểu tượng điều hướng & nút toggle khi Active.
+fn filled_svg_bytes(kind: IconKind) -> Option<&'static [u8]> {
+    Some(match kind {
+        IconKind::Chat => icon_svg_filled!(
+            r#"<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H6.8l-3.3 2.5a.75.75 0 0 1-1.2-.6V11.5a8.5 8.5 0 0 1 8.5-8.5h1.7A8.5 8.5 0 0 1 21 11.5Z"/>"#
+        ),
+        IconKind::UserPlus => icon_svg_filled!(
+            r#"<circle cx="9.5" cy="7.5" r="4"/><path d="M2.5 20.2c0-3.5 3.1-6.2 7-6.2s7 2.7 7 6.2a.8.8 0 0 1-.8.8H3.3a.8.8 0 0 1-.8-.8Z"/><path d="M19 7.5a.9.9 0 0 1 .9.9v1.7h1.7a.9.9 0 0 1 0 1.8h-1.7v1.7a.9.9 0 0 1-1.8 0v-1.7h-1.7a.9.9 0 0 1 0-1.8h1.7V8.4a.9.9 0 0 1 .9-.9Z"/>"#
+        ),
+        IconKind::Contacts => icon_svg_filled!(
+            r#"<path fill-rule="evenodd" clip-rule="evenodd" d="M5.5 4.5A2.5 2.5 0 0 0 3 7v10a2.5 2.5 0 0 0 2.5 2.5h13A2.5 2.5 0 0 0 21 17V7a2.5 2.5 0 0 0-2.5-2.5h-13ZM9 12.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm-3 3.2c.6-1.3 1.7-2 3-2s2.4.7 3 2a.5.5 0 0 1-.4.8H6.4a.5.5 0 0 1-.4-.8Zm8.5-6.2a.8.8 0 0 1 .8-.8h3.2a.8.8 0 1 1 0 1.6h-3.2a.8.8 0 0 1-.8-.8Zm0 3.5a.8.8 0 0 1 .8-.8h2.4a.8.8 0 1 1 0 1.6h-2.4a.8.8 0 0 1-.8-.8Z"/>"#
+        ),
+        IconKind::Bell => icon_svg_filled!(
+            r#"<path d="M18.8 15.8c-.7-.8-1.3-2.2-1.3-6.8a5.5 5.5 0 0 0-11 0c0 4.6-.6 6-1.3 6.8-.5.6-.1 1.7.8 1.7h12c.9 0 1.3-1.1.8-1.7Z"/><path d="M9.6 19.5a2.6 2.6 0 0 0 4.8 0Z"/>"#
+        ),
+        IconKind::History => icon_svg_filled!(
+            r#"<path d="M12 2.5a9.5 9.5 0 1 0 9.5 9.5A9.5 9.5 0 0 0 12 2.5Zm.9 9.1 3 1.8a.9.9 0 0 1-.9 1.6l-3.5-2.1a.9.9 0 0 1-.4-.8V7.6a.9.9 0 0 1 1.8 0Z"/>"#
+        ),
+        IconKind::Trash => icon_svg_filled!(
+            r#"<path d="M9 3.2A1.2 1.2 0 0 1 10.2 2h3.6A1.2 1.2 0 0 1 15 3.2V5h4.2a.9.9 0 0 1 0 1.8H4.8a.9.9 0 0 1 0-1.8H9V3.2Z"/><path d="M5.8 8.3h12.4l-.8 11.4A2.2 2.2 0 0 1 15.2 22H8.8a2.2 2.2 0 0 1-2.2-2.3L5.8 8.3Z"/>"#
+        ),
+        IconKind::Cloud => icon_svg_filled!(
+            r#"<path d="M17.5 19.5H6.6a4.4 4.4 0 0 1-.7-8.74A6.7 6.7 0 0 1 18.4 9.5a5 5 0 0 1-.9 10Z"/>"#
+        ),
+        IconKind::Settings => icon_svg_filled!(
+            r#"<path fill-rule="evenodd" clip-rule="evenodd" d="M10.4 2.5a1.6 1.6 0 0 1 3.2 0v.6a7.5 7.5 0 0 1 2.2.9l.4-.4a1.6 1.6 0 0 1 2.3 2.3l-.4.4c.4.7.7 1.4.9 2.2h.6a1.6 1.6 0 0 1 0 3.2H19a7.5 7.5 0 0 1-.9 2.2l.4.4a1.6 1.6 0 0 1-2.3 2.3l-.4-.4a7.5 7.5 0 0 1-2.2.9v.6a1.6 1.6 0 0 1-3.2 0v-.6a7.5 7.5 0 0 1-2.2-.9l-.4.4a1.6 1.6 0 0 1-2.3-2.3l.4-.4a7.5 7.5 0 0 1-.9-2.2h-.6a1.6 1.6 0 0 1 0-3.2H5a7.5 7.5 0 0 1 .9-2.2l-.4-.4a1.6 1.6 0 0 1 2.3-2.3l.4.4a7.5 7.5 0 0 1 2.2-.9v-.6ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/>"#
+        ),
+        IconKind::Info => icon_svg_filled!(
+            r#"<path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm0 4.6a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3Zm-1 4.4a1 1 0 0 1 2 0v4.8a1 1 0 1 1-2 0v-4.8Z"/>"#
+        ),
+        IconKind::Pin => icon_svg_filled!(
+            r#"<path d="M14.7 3.3a1 1 0 0 1 1.4 0l4.6 4.6a1 1 0 0 1-.7 1.7h-2.1l-3.4 3.4.5 3.6a1 1 0 0 1-1.7.8l-3.1-3.1-4.8 4.8a.9.9 0 1 1-1.3-1.3l4.8-4.8-3.1-3.1a1 1 0 0 1 .8-1.7l3.6.5 3.4-3.4V4a1 1 0 0 1 1-1Z"/>"#
+        ),
+        IconKind::Search => icon_svg_filled!(
+            r#"<path fill-rule="evenodd" clip-rule="evenodd" d="M10.5 3a7.5 7.5 0 1 0 4.6 13.4l4.1 4.1a1.1 1.1 0 0 0 1.6-1.6l-4.1-4.1A7.5 7.5 0 0 0 10.5 3Zm-5 7.5a5 5 0 1 1 10 0 5 5 0 0 1-10 0Z"/>"#
+        ),
+        IconKind::Eye => icon_svg_filled!(
+            r#"<path fill-rule="evenodd" clip-rule="evenodd" d="M12 5C6.8 5 2.7 8.4 1.5 12c1.2 3.6 5.3 7 10.5 7s9.3-3.4 10.5-7C21.3 8.4 17.2 5 12 5Zm0 10.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"/>"#
+        ),
+        IconKind::Shield => icon_svg_filled!(
+            r#"<path d="M12 2.4 4.5 5.4v6.1c0 4.8 3.2 9.1 7.5 10.5 4.3-1.4 7.5-5.7 7.5-10.5V5.4L12 2.4Z"/>"#
+        ),
+        IconKind::Smile => icon_svg_filled!(
+            r#"<path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm-3.2 6.8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Zm6.4 0a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Zm-6.8 4.8a.9.9 0 0 1 1.2.2c.6.8 1.5 1.3 2.4 1.3s1.8-.5 2.4-1.3a.9.9 0 1 1 1.4 1.1A4.7 4.7 0 0 1 12 17.4a4.7 4.7 0 0 1-3.8-2 .9.9 0 0 1 .2-1.3Z"/>"#
+        ),
+        IconKind::Filter => icon_svg_filled!(
+            r#"<path d="M3.5 5.2A1.2 1.2 0 0 1 4.7 4h14.6a1.2 1.2 0 0 1 .9 2l-5.7 6.5v5.3a1 1 0 0 1-.5.9l-2.6 1.4a1 1 0 0 1-1.5-.9v-6.7L4.2 6a1.2 1.2 0 0 1-.7-.8Z"/>"#
+        ),
+        IconKind::Phone => icon_svg_filled!(
+            r#"<path d="M6.6 3.5a2 2 0 0 1 2.2.8l1.6 2.5a2 2 0 0 1-.3 2.5l-1.1 1.1a11.3 11.3 0 0 0 4.6 4.6l1.1-1.1a2 2 0 0 1 2.5-.3l2.5 1.6a2 2 0 0 1 .8 2.2l-.6 2.1a2.2 2.2 0 0 1-2.3 1.6C9.7 20.6 3.4 14.3 2.9 6.4a2.2 2.2 0 0 1 1.6-2.3l2.1-.6Z"/>"#
+        ),
+        IconKind::Video => icon_svg_filled!(
+            r#"<rect x="2.5" y="6" width="13.5" height="12" rx="3"/><path d="M17.5 10.2 21 7.8a1 1 0 0 1 1.5.8v6.8a1 1 0 0 1-1.5.8l-3.5-2.4v-3.6Z"/>"#
+        ),
+        IconKind::Sliders => icon_svg_filled!(
+            r#"<path d="M4 6a1 1 0 0 1 1-1h2.2a2.5 2.5 0 0 1 4.6 0H19a1 1 0 1 1 0 2h-7.2a2.5 2.5 0 0 1-4.6 0H5a1 1 0 0 1-1-1Zm0 6a1 1 0 0 1 1-1h8.2a2.5 2.5 0 0 1 4.6 0H19a1 1 0 1 1 0 2h-1.2a2.5 2.5 0 0 1-4.6 0H5a1 1 0 0 1-1-1Zm0 6a1 1 0 0 1 1-1h4.2a2.5 2.5 0 0 1 4.6 0H19a1 1 0 1 1 0 2h-5.2a2.5 2.5 0 0 1-4.6 0H5a1 1 0 0 1-1-1Z"/>"#
+        ),
+        IconKind::Keyboard => icon_svg_filled!(
+            r#"<path fill-rule="evenodd" clip-rule="evenodd" d="M4.5 5.5A2.5 2.5 0 0 0 2 8v8a2.5 2.5 0 0 0 2.5 2.5h15A2.5 2.5 0 0 0 22 16V8a2.5 2.5 0 0 0-2.5-2.5h-15ZM6 9.5a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2H7a1 1 0 0 1-1-1Zm4.5 0a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2h-1a1 1 0 0 1-1-1Zm4.5 0a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2h-1a1 1 0 0 1-1-1ZM7.5 14a1 1 0 1 0 0 2h9a1 1 0 1 0 0-2h-9Z"/>"#
+        ),
+        IconKind::Screenshot => icon_svg_filled!(
+            r#"<path fill-rule="evenodd" clip-rule="evenodd" d="M4.5 3A1.5 1.5 0 0 0 3 4.5V8a1 1 0 1 0 2 0V5h3a1 1 0 1 0 0-2H4.5ZM16 3a1 1 0 1 0 0 2h3v3a1 1 0 1 0 2 0V4.5A1.5 1.5 0 0 0 19.5 3H16ZM5 16a1 1 0 1 0-2 0v3.5A1.5 1.5 0 0 0 4.5 21H8a1 1 0 1 0 0-2H5v-3Zm16 0a1 1 0 1 0-2 0v3h-3a1 1 0 1 0 0 2h3.5a1.5 1.5 0 0 0 1.5-1.5V16ZM8 8.5A1.5 1.5 0 0 1 9.5 7h5A1.5 1.5 0 0 1 16 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 8 15.5v-7Z"/>"#
+        ),
+        IconKind::Star => icon_svg_filled!(
+            r#"<path d="m12 2.4 3.09 6.26 6.91 1-5 4.87 1.18 6.88L12 18.17l-6.18 3.24 1.18-6.88-5-4.87 6.91-1L12 2.4z"/>"#
+        ),
+        IconKind::Heart => icon_svg_filled!(
+            r#"<path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>"#
+        ),
+        IconKind::Mute => icon_svg_filled!(
+            r#"<path d="M10.4 4.2a5.5 5.5 0 0 1 7.1 5.3c0 1.8.2 3.3.5 4.4l-9.9-9.9c.7-.2 1.5-.1 2.3.2ZM3.3 3.3a.9.9 0 0 1 1.3 0l16.1 16.1a.9.9 0 1 1-1.3 1.3l-2.1-2.1H5.8c-.9 0-1.3-1.1-.8-1.7.7-.8 1.3-2.2 1.3-6.8 0-.8.1-1.5.3-2.2L3.3 4.6a.9.9 0 0 1 0-1.3ZM9.6 19.5a2.6 2.6 0 0 0 4.8 0Z"/>"#
+        ),
+        _ => return None,
+    })
+}
+
+fn filled_icon_path(kind: IconKind) -> Option<&'static str> {
+    Some(match kind {
+        IconKind::Chat => "icons/filled/chat.svg",
+        IconKind::UserPlus => "icons/filled/user-plus.svg",
+        IconKind::Contacts => "icons/filled/contacts.svg",
+        IconKind::Bell => "icons/filled/bell.svg",
+        IconKind::History => "icons/filled/history.svg",
+        IconKind::Trash => "icons/filled/trash.svg",
+        IconKind::Cloud => "icons/filled/cloud.svg",
+        IconKind::Settings => "icons/filled/settings.svg",
+        IconKind::Info => "icons/filled/info.svg",
+        IconKind::Pin => "icons/filled/pin.svg",
+        IconKind::Search => "icons/filled/search.svg",
+        IconKind::Eye => "icons/filled/eye.svg",
+        IconKind::Shield => "icons/filled/shield.svg",
+        IconKind::Smile => "icons/filled/smile.svg",
+        IconKind::Filter => "icons/filled/filter.svg",
+        IconKind::Phone => "icons/filled/phone.svg",
+        IconKind::Video => "icons/filled/video.svg",
+        IconKind::Sliders => "icons/filled/sliders.svg",
+        IconKind::Keyboard => "icons/filled/keyboard.svg",
+        IconKind::Screenshot => "icons/filled/screenshot.svg",
+        IconKind::Star => "icons/filled/star.svg",
+        IconKind::Heart => "icons/filled/heart.svg",
+        IconKind::Mute => "icons/filled/mute.svg",
+        _ => return None,
+    })
+}
+
+fn filled_icon_from_path(path: &str) -> Option<IconKind> {
+    let rest = path.strip_prefix("icons/filled/")?;
+    icon_from_path(&format!("icons/{rest}"))
+}
+
+/// Nguồn tài nguyên tĩnh cho toàn bộ icon SVG Zalix — 0 cấp phát, 0 hash lại mỗi frame.
 pub struct ZaluxAssets;
 
 impl AssetSource for ZaluxAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(kind) = filled_icon_from_path(path) {
+            if let Some(bytes) = filled_svg_bytes(kind) {
+                return Ok(Some(Cow::Borrowed(bytes)));
+            }
+        }
         Ok(icon_from_path(path).map(|kind| Cow::Borrowed(svg_bytes(kind))))
     }
 
@@ -700,6 +816,22 @@ impl AssetSource for ZaluxAssets {
 pub fn icon(kind: IconKind, size_px: f32, color: Hsla) -> AnyElement {
     svg()
         .path(SharedString::new_static(icon_path(kind)))
+        .size(px(size_px))
+        .flex_shrink_0()
+        .text_color(color)
+        .into_any_element()
+}
+
+/// Dựng biểu tượng phân tách trạng thái: **Regular** (nét bo mềm) khi nghỉ,
+/// và **Filled** (đặc sắc nét kiểu Phosphor / Fluent) khi `active == true`.
+pub fn icon_state(kind: IconKind, active: bool, size_px: f32, color: Hsla) -> AnyElement {
+    let p = if active {
+        filled_icon_path(kind).unwrap_or_else(|| icon_path(kind))
+    } else {
+        icon_path(kind)
+    };
+    svg()
+        .path(SharedString::new_static(p))
         .size(px(size_px))
         .flex_shrink_0()
         .text_color(color)

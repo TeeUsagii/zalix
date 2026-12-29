@@ -91,10 +91,10 @@ impl HotkeyAction {
             Self::OpenSettings => t(lang, "Mở Thiết lập", "Open Settings"),
             Self::LockApp => t(lang, "Khoá ứng dụng", "Lock app"),
             Self::ScreenshotWithZalux => {
-                t(lang, "Chụp màn hình (kèm Zalux)", "Screenshot (with Zalux)")
+                t(lang, "Chụp màn hình (kèm Zalix)", "Screenshot (with Zalix)")
             }
             Self::ScreenshotHideZalux => {
-                t(lang, "Chụp màn hình (ẩn Zalux)", "Screenshot (hide Zalux)")
+                t(lang, "Chụp màn hình (ẩn Zalix)", "Screenshot (hide Zalix)")
             }
             Self::QuitApp => t(lang, "Thoát ứng dụng", "Quit app"),
         }
@@ -124,8 +124,8 @@ impl HotkeyAction {
             ),
             Self::OpenSettings => t(
                 lang,
-                "Bật hoặc tắt hộp thoại Thiết lập Zalux",
-                "Toggle the Zalux Settings dialog",
+                "Bật hoặc tắt hộp thoại Thiết lập Zalix",
+                "Toggle the Zalix Settings dialog",
             ),
             Self::LockApp => t(
                 lang,
@@ -134,18 +134,18 @@ impl HotkeyAction {
             ),
             Self::ScreenshotWithZalux => t(
                 lang,
-                "Chọn vùng chụp và giữ cửa sổ Zalux trong ảnh",
-                "Capture a region keeping the Zalux window",
+                "Chọn vùng chụp và giữ cửa sổ Zalix trong ảnh",
+                "Capture a region keeping the Zalix window",
             ),
             Self::ScreenshotHideZalux => t(
                 lang,
-                "Chọn vùng chụp và ẩn cửa sổ Zalux khỏi ảnh",
-                "Capture a region hiding the Zalux window",
+                "Chọn vùng chụp và ẩn cửa sổ Zalix khỏi ảnh",
+                "Capture a region hiding the Zalix window",
             ),
             Self::QuitApp => t(
                 lang,
-                "Thoát hẳn ứng dụng Zalux",
-                "Quit Zalux completely",
+                "Thoát hẳn ứng dụng Zalix",
+                "Quit Zalix completely",
             ),
         }
     }
@@ -291,12 +291,12 @@ pub(super) fn hotkey_status_dot(
         ),
     };
     let color = match status {
-        Some(HotkeyProbeStatus::Available) => pal.green,
         Some(HotkeyProbeStatus::TakenBySystem) => pal.danger,
         Some(HotkeyProbeStatus::LikelyReservedByOs | HotkeyProbeStatus::ConflictInternal) => {
             pal.amber
         }
-        None => pal.border_strong,
+        // Không hiện chấm tròn xanh lá thừa khi phím tắt khả dụng bình thường.
+        Some(HotkeyProbeStatus::Available) | None => return div().into_any_element(),
     };
     div()
         .id(id.into())

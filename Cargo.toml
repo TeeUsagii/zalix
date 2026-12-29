@@ -10,12 +10,12 @@ exclude = [
 
 [package]
 name = "zalix"
-version = "1.6.0"
+version = "1.6.1"
 edition = "2021"
-description = "Zalix - native desktop client for Zalo"
+description = "Zalix - native desktop client for Zalo (Floating Glass fork of todo-laterx/zalux-r)"
 license = "GPL-3.0-only"
-authors = ["Zalux Contributors"]
-repository = "https://github.com/todo-laterx/zalux-r"
+authors = ["TeeUsagii", "Zalux Contributors"]
+repository = "https://github.com/TeeUsagii/zalix"
 
 [dependencies]
 mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }

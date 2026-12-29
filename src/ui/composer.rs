@@ -37,7 +37,7 @@ use crate::i18n::{Lang, t};
 use crate::ui::common::{
     render_async_img, render_avatar, render_inline_preview_text, request_emoji_for_store,
 };
-use crate::ui::icons::{IconKind, icon};
+use crate::ui::icons::{IconKind, icon, icon_state};
 use crate::ui::theme::{GLASS_METRICS, GLASS_RADII, Palette, hex, hexa, palette};
 
 pub use crate::app::types::{ComposerFmt, FmtOp};
@@ -2294,7 +2294,7 @@ impl ComposerView {
         let with_item = item(
             "shot-mode-with-zalux",
             IconKind::Screenshot,
-            t(lang, "Chụp kèm cửa sổ Zalux", "Capture with Zalux"),
+            t(lang, "Chụp kèm cửa sổ Zalix", "Capture with Zalix"),
             hint_with,
             false,
             cx,
@@ -2302,7 +2302,7 @@ impl ComposerView {
         let hide_item = item(
             "shot-mode-hide-zalux",
             IconKind::EyeOff,
-            t(lang, "Chụp không gồm Zalux", "Capture without Zalux"),
+            t(lang, "Chụp không gồm Zalix", "Capture without Zalix"),
             hint_hide,
             true,
             cx,
@@ -2931,7 +2931,7 @@ impl ComposerView {
             } else {
                 gpui::transparent_black()
             };
-            let fg = if active { pal.accent_fg } else { pal.muted };
+            let fg = if active { pal.accent_fg } else { pal.text2 };
             div()
                 .id(id)
                 .size(px(30.0))
@@ -2954,7 +2954,7 @@ impl ComposerView {
                     cx.stop_propagation();
                     on_click(window, cx);
                 })
-                .child(icon(kind, 17.0, fg))
+                .child(icon_state(kind, active, 17.5, fg))
                 .into_any_element()
         };
 
@@ -2975,23 +2975,20 @@ impl ComposerView {
             )
         };
 
-        // Thanh công cụ khung soạn tin:
-        // ĐÚNG 4 nút: Biểu cảm gộp (Emoji · Sticker · GIF), Gửi ảnh, Gửi tệp, Định dạng Aa + gợi ý phím tắt bên phải.
+        // Thanh công cụ khung soạn tin — liền mạch trong cùng khối Floating Capsule (không kẻ vạch chia đôi):
         div()
             .flex()
             .items_center()
             .gap(px(2.0))
-            .px(px(8.0))
-            .pt(px(5.0))
-            .pb(px(4.0))
-            .border_b_1()
-            .border_color(pal.line_soft)
+            .px(px(10.0))
+            .pt(px(6.0))
+            .pb(px(1.0))
             // 1. Nút biểu cảm gộp duy nhất (Emoji · Sticker · GIF)
             .child(
                 div()
                     .id("tool-picker")
                     .size(px(30.0))
-                    .rounded(px(8.0))
+                    .rounded_full()
                     .bg(if picker_open {
                         pal.accent_soft
                     } else {
@@ -3009,7 +3006,7 @@ impl ComposerView {
                         s.bg(if picker_open {
                             pal.accent_soft
                         } else {
-                            pal.hover_subtle
+                            pal.interactive_hover
                         })
                     })
                     .tooltip(move |window, cx| {
@@ -3644,10 +3641,10 @@ impl Render for ComposerView {
                 .flex()
                 .items_end()
                 .gap(px(6.0))
-                .pl(px(11.0))
-                .pr(px(7.0))
-                .pt(px(5.0))
-                .pb(px(6.0))
+                .pl(px(12.0))
+                .pr(px(8.0))
+                .pt(px(2.0))
+                .pb(px(8.0))
                 .child(textarea_wrap)
                 .child(right_btn),
         );

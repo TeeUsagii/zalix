@@ -39,7 +39,7 @@ use crate::ui::common::{
     fmt_rel_time, fmt_time, icon_btn, now_ms, presence_text, render_avatar, render_group_avatar,
     render_inline_preview_text, render_picker_sticker_img, vertical_scrollbar,
 };
-use crate::ui::icons::{IconKind, icon};
+use crate::ui::icons::{IconKind, icon, icon_state};
 use crate::ui::rich::{ensure_greeting_stickers, extract_first_url};
 use crate::ui::rows::{Row, build_rows};
 use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette};
@@ -1804,7 +1804,11 @@ impl ChatPaneView {
             .flex_shrink_0()
             .px(px(14.0))
             .pt(px(2.0))
-            .bg(gpui::transparent_black())
+            .bg(if super::wallpaper::visible(self.store.read(cx)) {
+                pal.island_bg
+            } else {
+                gpui::transparent_black()
+            })
             .flex()
             .items_center()
             .justify_between()
@@ -1847,8 +1851,8 @@ impl ChatPaneView {
                     .text_color(pal.muted)
                     .child(t(
                         lang,
-                        "Hội thoại có tin nhắn mã hoá đầu cuối — Zalux chưa giữ khóa giải mã, hãy xem nội dung trên điện thoại",
-                        "This conversation has end-to-end encrypted messages — Zalux cannot decrypt them; view on your phone",
+                        "Hội thoại có tin nhắn mã hoá đầu cuối — Zalix chưa giữ khóa giải mã, hãy xem nội dung trên điện thoại",
+                        "This conversation has end-to-end encrypted messages — Zalix cannot decrypt them; view on your phone",
                     )),
             )
             .child(
@@ -3772,6 +3776,7 @@ fn header_action_btn(
     pal: Palette,
     on_click: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
+    let _ = icon_sz;
     let bg = if active {
         pal.accent_soft
     } else {
@@ -3799,7 +3804,7 @@ fn header_action_btn(
             cx.stop_propagation();
             on_click(cx);
         })
-        .child(icon(kind, icon_sz, fg))
+        .child(icon_state(kind, active, 17.5, fg))
         .into_any_element()
 }
 

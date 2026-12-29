@@ -28,16 +28,16 @@ use sha2::{Digest, Sha256};
 
 use crate::system::window_state;
 
-pub const GITHUB_REPO: &str = "todo-laterx/zalux-r";
-pub const GITHUB_URL: &str = "https://github.com/todo-laterx/zalux-r";
-pub const RELEASES_URL: &str = "https://github.com/todo-laterx/zalux-r/releases";
-pub const ISSUES_URL: &str = "https://github.com/todo-laterx/zalux-r/issues";
+pub const GITHUB_REPO: &str = "TeeUsagii/zalix";
+pub const GITHUB_URL: &str = "https://github.com/TeeUsagii/zalix";
+pub const RELEASES_URL: &str = "https://github.com/TeeUsagii/zalix/releases";
+pub const ISSUES_URL: &str = "https://github.com/TeeUsagii/zalix/issues";
 pub const LATEST_MANIFEST_URL: &str =
-    "https://github.com/todo-laterx/zalux-r/releases/latest/download/latest.json";
+    "https://github.com/TeeUsagii/zalix/releases/latest/download/latest.json";
 pub const LATEST_API_URL: &str =
-    "https://api.github.com/repos/todo-laterx/zalux-r/releases/latest";
+    "https://api.github.com/repos/TeeUsagii/zalix/releases/latest";
 pub const RELEASES_API_URL: &str =
-    "https://api.github.com/repos/todo-laterx/zalux-r/releases?per_page=15";
+    "https://api.github.com/repos/TeeUsagii/zalix/releases?per_page=15";
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -522,7 +522,7 @@ fn compact_release_notes(raw: &str) -> String {
 
 fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(format!("zalux-r/{CURRENT_VERSION}"))
+        .user_agent(format!("zalix/{CURRENT_VERSION}"))
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(10))
         .build()
@@ -1007,9 +1007,12 @@ fn extract_windows_exe_from_zip(
         return Err("Giải nén gói cập nhật Windows thất bại".into());
     }
 
-    let candidate = extract_dir.join("zalux-r.exe");
-    let found = if candidate.exists() {
-        Some(candidate)
+    let candidate_zalix = extract_dir.join("zalix.exe");
+    let candidate_legacy = extract_dir.join("zalux-r.exe");
+    let found = if candidate_zalix.exists() {
+        Some(candidate_zalix)
+    } else if candidate_legacy.exists() {
+        Some(candidate_legacy)
     } else {
         fs::read_dir(&extract_dir).ok().and_then(|rd| {
             rd.flatten()
@@ -1018,7 +1021,7 @@ fn extract_windows_exe_from_zip(
         })
     };
     let Some(exe) = found else {
-        return Err("Không tìm thấy zalux-r.exe trong gói cập nhật".into());
+        return Err("Không tìm thấy zalix.exe trong gói cập nhật".into());
     };
     fs::copy(&exe, out_exe).map_err(|e| format!("Không thể chép tệp thực thi mới: {e}"))?;
     if let Err(err) = sync_windows_bundle_dir(&extract_dir, parent) {
@@ -1218,13 +1221,13 @@ mod tests {
     #[test]
     fn download_url_allowlist_blocks_http_and_untrusted_hosts() {
         assert!(is_allowed_download_url(
-            "https://github.com/todo-laterx/zalux-r/releases/download/v2.0.0/zalux.AppImage"
+            "https://github.com/TeeUsagii/zalix/releases/download/v2.0.0/zalix.AppImage"
         ));
         assert!(is_allowed_download_url(
             "https://objects.githubusercontent.com/github-production-release-asset/foo"
         ));
         assert!(!is_allowed_download_url(
-            "http://github.com/todo-laterx/zalux-r/releases/download/v2.0.0/zalux.AppImage"
+            "http://github.com/TeeUsagii/zalix/releases/download/v2.0.0/zalix.AppImage"
         ));
         assert!(!is_allowed_download_url(
             "https://github.com/evil-user/zalux-r/releases/download/v2.0.0/zalux.AppImage"
@@ -1258,7 +1261,7 @@ mod tests {
             "pub_date": "2026-12-09T12:00:00Z",
             "platforms": {
                 "linux-x86_64-appimage": {
-                    "url": "https://github.com/todo-laterx/zalux-r/releases/download/v2.1.0/Zalux-2.1.0-x86_64.AppImage",
+                    "url": "https://github.com/TeeUsagii/zalix/releases/download/v2.1.0/Zalix-2.1.0-x86_64.AppImage",
                     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "sig": "AAAA",
                     "size": 25000000
@@ -1275,7 +1278,7 @@ mod tests {
         assert!(missing_plat.asset_url.is_none());
         assert_eq!(
             missing_plat.release_url,
-            "https://github.com/todo-laterx/zalux-r/releases/tag/v2.1.0"
+            "https://github.com/TeeUsagii/zalix/releases/tag/v2.1.0"
         );
 
         let bad_json = r#"{

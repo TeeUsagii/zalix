@@ -1116,32 +1116,17 @@ pub fn render_slime_droplet(
     on_mouse_up: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
     on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    // Biến dạng bảo toàn thể tích thực (Eject / Absorb / Hover Bounce) ngay trên hình học Bezier của giọt
-    let (base_sx, base_sy) = if !is_dragging {
-        if (pulse_scale.0 - 1.0).abs() > 0.002 || (pulse_scale.1 - 1.0).abs() > 0.002 {
-            pulse_scale
-        } else if is_hovered {
-            (1.08, 1.015)
-        } else {
-            (1.0, 1.0)
-        }
-    } else {
-        (1.0, 1.0)
-    };
-    let draw_geom = geom.with_scale(base_sx, base_sy);
-    let cw = draw_geom.canvas_width();
-    let ch = draw_geom.canvas_height();
-    let anchor_top = center_y_px - (DROPLET_PAD_Y + draw_geom.height * 0.5);
     let show_unread_dye = !nav_open && unread > 0;
+    let pill_w = if show_unread_dye && unread > 99 { 26.0 } else { 20.0 };
+    let pill_h = if show_unread_dye { 30.0 } else { 44.0 };
+    let anchor_top = center_y_px - pill_h * 0.5;
 
     let drop_base_rgb = if use_primary_dye {
         pal.accent_rgb
     } else {
         0xe11d48
     };
-    let canvas_el = build_droplet_canvas(draw_geom, show_unread_dye, is_hovered, drop_base_rgb, pal);
 
-    let glyph_w = (draw_geom.glyph_center_x() * 2.0).max(16.0);
     let glyph_el: AnyElement = if show_unread_dye {
         let count_txt = if unread > 99 {
             "99+".to_string()
@@ -1164,51 +1149,55 @@ pub fn render_slime_droplet(
                 IconKind::ChevronRight
             },
             13.0,
-            if is_hovered { pal.text } else { pal.accent_fg },
+            if is_hovered { pal.text } else { pal.text2 },
         )
         .into_any_element()
     };
 
-    // Khi đang bám mép phải sidebar (`left_px > 2`), mở rộng vùng bấm lùi vào 4px
-    // để xoá hoàn toàn khe hở giữa sidebar và giọt nước, tránh hover-bounce đẩy hitbox lệch khỏi mép.
-    let seam_pad = if left_px > 2.0 { 4.0f32 } else { 0.0f32 };
+    let pill_bg = if show_unread_dye {
+        hex(drop_base_rgb)
+    } else if is_hovered {
+        pal.elevated_bg
+    } else {
+        pal.island_bg
+    };
+    let pill_border = if show_unread_dye {
+        pal.specular_elevated
+    } else if is_hovered {
+        pal.specular_elevated
+    } else {
+        pal.specular_border
+    };
+
+    let _ = (geom, pulse_scale);
+    let seam_pad = if left_px > 2.0 { 0.0f32 } else { 4.0f32 };
     let visual_inner = div()
-        .relative()
         .ml(px(seam_pad))
-        .w(px(cw))
-        .h(px(ch))
-        .child(canvas_el)
-        .child(
-            div()
-                .absolute()
-                .left(px(0.0))
-                .top(px(geom.glyph_shift_y()))
-                .w(px(glyph_w))
-                .h(px(ch))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glyph_el),
-        );
+        .w(px(pill_w))
+        .h(px(pill_h))
+        .rounded_full()
+        .bg(pill_bg)
+        .border_1()
+        .border_color(pill_border)
+        .shadow(pal.card_shadow())
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph_el);
 
     let anim_btn: AnyElement = if !sprouted {
         if anim_mode == 3 && anim_gen > 0 {
-            // Thu gọn mượt giọt `<` khi chuột rời khỏi sidebar thay vì biến mất đột ngột
             div()
-                .relative()
                 .ml(px(seam_pad))
-                .w(px(cw))
-                .h(px(ch))
-                .child(build_droplet_canvas(
-                    draw_geom,
-                    show_unread_dye,
-                    false,
-                    drop_base_rgb,
-                    pal,
-                ))
+                .w(px(pill_w))
+                .h(px(pill_h))
+                .rounded_full()
+                .bg(pill_bg)
+                .border_1()
+                .border_color(pill_border)
                 .with_animation(
                     ("sidebar-droplet-anim", anim_gen),
-                    Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint()),
+                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
                     move |el, delta| {
                         el.opacity((1.0 - delta).max(0.0))
                             .ml(px(seam_pad - delta * 6.0))
@@ -1217,8 +1206,8 @@ pub fn render_slime_droplet(
                 .into_any_element()
         } else {
             div()
-                .w(px(cw + seam_pad))
-                .h(px(ch))
+                .w(px(pill_w + seam_pad))
+                .h(px(pill_h))
                 .opacity(0.0)
                 .into_any_element()
         }
@@ -1240,8 +1229,8 @@ pub fn render_slime_droplet(
         div()
             .id("sidebar-slime-droplet")
             .relative()
-            .w(px(cw + seam_pad))
-            .h(px(ch))
+            .w(px(pill_w + seam_pad))
+            .h(px(pill_h))
             .occlude()
             .cursor(if is_dragging {
                 gpui::CursorStyle::ClosedHand
@@ -1267,8 +1256,8 @@ pub fn render_slime_droplet(
         .absolute()
         .left(px(left_px - seam_pad))
         .top(px(anchor_top))
-        .w(px(cw + seam_pad))
-        .h(px(ch))
+        .w(px(pill_w + seam_pad))
+        .h(px(pill_h))
         .child(anim_btn)
         .into_any_element()
 }

@@ -77,7 +77,7 @@ def match_platform_key(filename: str) -> Optional[str]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
-    parser.add_argument("--repo", default="todo-laterx/zalux-r")
+    parser.add_argument("--repo", default="TeeUsagii/zalix")
     parser.add_argument("--assets-dir", required=True)
     parser.add_argument("--notes", default="")
     args = parser.parse_args()

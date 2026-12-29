@@ -381,8 +381,8 @@ pub fn render(
             ),
             t(
                 lang,
-                "Kiểm tra quyền truy cập tệp dữ liệu của Zalux rồi thử lại.",
-                "Check file access to the Zalux data folder and try again.",
+                "Kiểm tra quyền truy cập tệp dữ liệu của Zalix rồi thử lại.",
+                "Check file access to the Zalix data folder and try again.",
             ),
         ),
         Mode::ConfirmLogout => (

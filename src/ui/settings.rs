@@ -30,7 +30,7 @@ use crate::i18n::{Lang, t};
 use crate::system::updater::{self, UpdatePhase, UpdateState};
 use crate::system::{SystemManager, sound, window_state};
 use crate::ui::common::{action_btn, modal_backdrop, modal_header, pill_badge, vertical_scrollbar};
-use crate::ui::icons::{IconKind, icon};
+use crate::ui::icons::{IconKind, icon, icon_state};
 use hotkeys::HotkeyAction;
 use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette, sync_gpui_component_theme};
 
@@ -200,16 +200,14 @@ fn grouped_toggle_row(
         })
         .child(
             div()
-                .size(px(26.0))
-                .rounded(px(7.5))
-                .bg(pal.accent_soft)
-                .border_1()
-                .border_color(pal.accent_border)
+                .size(px(28.0))
+                .rounded(px(9.0))
+                .bg(pal.interactive_bg)
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(icon(kind, 14.0, pal.accent_fg)),
+                .child(icon(kind, 15.5, pal.text2)),
         )
         .child(
             div()
@@ -800,20 +798,12 @@ fn seg_btn(
     let (bg, fg, border) = if active {
         (
             if pal.is_dark {
-                pal.accent_soft
+                pal.interactive_active
             } else {
-                pal.surface
+                pal.elevated_bg
             },
-            if pal.is_dark {
-                hex(0xffffff)
-            } else {
-                pal.accent_fg
-            },
-            if pal.is_dark {
-                pal.accent_border
-            } else {
-                pal.border_strong
-            },
+            pal.text,
+            pal.specular_elevated,
         )
     } else {
         (
@@ -829,8 +819,8 @@ fn seg_btn(
         .when(opt_icon.is_none(), |d| d.flex_1())
         .min_w_0()
         .h(px(26.0))
-        .px(px(7.0))
-        .rounded(px(6.5))
+        .px(px(8.0))
+        .rounded(px(7.0))
         .bg(bg)
         .border_1()
         .border_color(border)
@@ -851,7 +841,7 @@ fn seg_btn(
             if active {
                 s
             } else {
-                s.bg(pal.surface3).text_color(pal.text)
+                s.bg(pal.interactive_hover).text_color(pal.text)
             }
         })
         .on_click(move |_, window, cx| {
@@ -958,16 +948,14 @@ fn picker_overlay(popup: impl IntoElement, offset: Pixels, priority: usize) -> i
 
 fn appearance_icon(kind: IconKind, pal: Palette) -> gpui::Div {
     div()
-        .size(px(26.0))
-        .rounded(px(7.5))
-        .bg(pal.accent_soft)
-        .border_1()
-        .border_color(pal.accent_border)
+        .size(px(28.0))
+        .rounded(px(9.0))
+        .bg(pal.interactive_bg)
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .child(icon(kind, 14.0, pal.accent_fg))
+        .child(icon(kind, 15.5, pal.text2))
 }
 
 const APPEARANCE_CONTROL_WIDTH: f32 = 282.0;
@@ -980,16 +968,15 @@ fn grouped_seg_row(
     leading: Option<AnyElement>,
     options: Vec<AnyElement>,
 ) -> AnyElement {
-    let pill_bg = pal.control_track;
     let mut seg_wrap = div()
         .flex()
         .items_center()
         .gap(px(3.0))
         .p(px(3.0))
-        .rounded(px(9.0))
-        .bg(pill_bg)
+        .rounded(px(10.0))
+        .bg(pal.interactive_bg)
         .border_1()
-        .border_color(pal.border)
+        .border_color(pal.specular_border)
         .children(leading);
     for opt in options {
         seg_wrap = seg_wrap.child(opt);
@@ -2056,11 +2043,9 @@ impl SettingsModalView {
                             .gap(px(8.0))
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
+                                    .size(px(28.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.interactive_bg)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2792,7 +2777,7 @@ impl SettingsModalView {
 
         let appearance_group = div()
             .w_full()
-            .rounded(px(GLASS_RADII.card))
+            .rounded(px(GLASS_RADII.popover))
             .bg(pal.interactive_bg)
             .border_1()
             .border_color(pal.specular_border)
@@ -3025,11 +3010,9 @@ impl SettingsModalView {
                             .min_w_0()
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
+                                    .size(px(28.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.interactive_bg)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -3333,11 +3316,9 @@ impl SettingsModalView {
                             .min_w_0()
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
+                                    .size(px(28.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.interactive_bg)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -3767,11 +3748,9 @@ impl SettingsModalView {
                             .min_w_0()
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
+                                    .size(px(28.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.interactive_bg)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -3825,11 +3804,9 @@ impl SettingsModalView {
                             .min_w_0()
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
+                                    .size(px(28.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.interactive_bg)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -4017,8 +3994,8 @@ impl SettingsModalView {
                 ),
                 t(
                     lang,
-                    "Vẫn bắn thông báo khi Zalux đang hiện phía trước",
-                    "Send alerts even when Zalux is in foreground",
+                    "Vẫn bắn thông báo khi Zalix đang hiện phía trước",
+                    "Send alerts even when Zalix is in foreground",
                 ),
                 cfg.notify_when_focused,
                 !cfg.notifications,
@@ -4193,16 +4170,15 @@ impl SettingsModalView {
                                         .child(t(lang, "Mặc định", "Reset")),
                                 )
                             })
-                            .child({
-                                let pie_fg = if pal.is_dark { hex(0xa78bfa) } else { hex(0x6d28d9) };
+                            .child(
                                 div()
                                     .id("set-open-storage")
-                                    .px(px(8.0))
+                                    .px(px(9.0))
                                     .py(px(5.0))
-                                    .rounded(px(7.0))
-                                    .bg(hexa(0x8b5cf6, if pal.is_dark { 0.16 } else { 0.09 }))
+                                    .rounded(px(9.0))
+                                    .bg(pal.interactive_bg)
                                     .border_1()
-                                    .border_color(hexa(0x8b5cf6, 0.26))
+                                    .border_color(pal.specular_border)
                                     .flex()
                                     .items_center()
                                     .gap(px(5.0))
@@ -4210,9 +4186,9 @@ impl SettingsModalView {
                                     .flex_shrink_0()
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pie_fg)
+                                    .text_color(pal.text)
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(hexa(0x8b5cf6, if pal.is_dark { 0.24 } else { 0.16 })))
+                                    .hover(move |s| s.bg(pal.interactive_hover))
                                     .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
                                         st_stor.update(cx, |s, cx| {
@@ -4221,9 +4197,9 @@ impl SettingsModalView {
                                             cx.notify();
                                         });
                                     })
-                                    .child(icon(IconKind::PieChart, 12.5, pie_fg))
-                                    .child(t(lang, "Dung lượng", "Storage"))
-                            }),
+                                    .child(icon(IconKind::PieChart, 12.5, pal.text2))
+                                    .child(t(lang, "Dung lượng", "Storage")),
+                            ),
                     )
         };
 
@@ -4469,8 +4445,8 @@ impl SettingsModalView {
             } else {
                 t(
                     lang,
-                    "Bảo vệ Zalux bằng mã PIN, lưu cục bộ trên thiết bị này.",
-                    "Protect Zalux with a PIN stored locally on this device.",
+                    "Bảo vệ Zalix bằng mã PIN, lưu cục bộ trên thiết bị này.",
+                    "Protect Zalix with a PIN stored locally on this device.",
                 )
             };
             let icon_badge = |kind: IconKind, size: f32| {
@@ -4595,8 +4571,8 @@ impl SettingsModalView {
                                         .text_color(pal.muted)
                                         .child(t(
                                             lang,
-                                            "Khoá khi không thao tác trong Zalux",
-                                            "Lock after inactivity in Zalux",
+                                            "Khoá khi không thao tác trong Zalix",
+                                            "Lock after inactivity in Zalix",
                                         )),
                                 ),
                         )
@@ -4737,8 +4713,8 @@ impl SettingsModalView {
                     .text_color(pal.text2)
                     .child(t(
                         lang,
-                        "Các tuỳ chọn trên chỉ áp dụng cục bộ trong Zalux trên máy tính, không đổi cài đặt Zalo điện thoại.",
-                        "The shields above apply locally inside Zalux on desktop without modifying your Zalo mobile settings.",
+                        "Các tuỳ chọn trên chỉ áp dụng cục bộ trong Zalix trên máy tính, không đổi cài đặt Zalo điện thoại.",
+                        "The shields above apply locally inside Zalix on desktop without modifying your Zalo mobile settings.",
                     )),
             );
 
@@ -6267,7 +6243,7 @@ impl SettingsModalView {
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(pal.text)
                                             .whitespace_nowrap()
-                                            .child("Zalux"),
+                                            .child("Zalix"),
                                     )
                                     .child(pill_badge(cur_ver.clone(), pal.surface3, pal.text2))
                                     .when_some(latest_ver_raw.clone(), |el, lv| {
@@ -6421,8 +6397,8 @@ impl SettingsModalView {
                 ),
                 t(
                     lang,
-                    "Tự mở Zalux khi bạn đăng nhập máy tính",
-                    "Launch Zalux automatically when you sign in",
+                    "Tự mở Zalix khi bạn đăng nhập máy tính",
+                    "Launch Zalix automatically when you sign in",
                 ),
                 cfg.autostart,
                 false,
@@ -6469,7 +6445,7 @@ impl SettingsModalView {
                 t(
                     lang,
                     "Tắt tuỳ chọn này để bấm nút X thoát hẳn ứng dụng",
-                    "Turn off to quit Zalux completely when closing the window",
+                    "Turn off to quit Zalix completely when closing the window",
                 ),
                 cfg.minimize_to_tray,
                 false,
@@ -6614,8 +6590,8 @@ impl SettingsModalView {
                     .text_center()
                     .child(t(
                         lang,
-                        "Zalux là dự án độc lập, không liên kết với VNG / Zalo.",
-                        "Zalux is an independent project, not affiliated with VNG / Zalo.",
+                        "Zalix là dự án độc lập, không liên kết với VNG / Zalo.",
+                        "Zalix is an independent project, not affiliated with VNG / Zalo.",
                     )),
             );
 
@@ -6692,7 +6668,7 @@ impl SettingsModalView {
                     t(
                         lang,
                         "Tắt tuỳ chọn này để bấm nút X thoát hẳn ứng dụng",
-                        "Turn off to quit Zalux completely when closing the window",
+                        "Turn off to quit Zalix completely when closing the window",
                     ),
                     cfg.minimize_to_tray,
                     false,
@@ -7673,7 +7649,7 @@ impl Render for SettingsModalView {
                             .text_color(pal.text)
                             .whitespace_nowrap()
                             .truncate()
-                            .child(t(lang, "Thiết lập Zalux", "Zalux Settings")),
+                            .child(t(lang, "Thiết lập Zalix", "Zalix Settings")),
                     ),
             )
             .child(
@@ -7691,11 +7667,7 @@ impl Render for SettingsModalView {
             );
 
         // Sleek 5-segment horizontal pill tab bar (`.za-tabs`)
-        let tabs_track_bg = if pal.is_dark && !pal.is_oled {
-            hexa(0x080c14, 0.72)
-        } else {
-            pal.control_track
-        };
+        let tabs_track_bg = pal.interactive_bg;
         let mut tab_bar = div()
             .mx(px(16.0))
             .mt(px(10.0))
@@ -7704,7 +7676,7 @@ impl Render for SettingsModalView {
             .rounded(px(11.0))
             .bg(tabs_track_bg)
             .border_1()
-            .border_color(pal.border)
+            .border_color(pal.specular_border)
             .flex_shrink_0()
             .flex()
             .flex_wrap()
@@ -7936,8 +7908,8 @@ impl Render for SettingsModalView {
             // Left Category Rail (224px Wide / 196px Medium) + Right Stage.
             let rail_w = if is_wide { 224.0 } else { 196.0 };
             let mut nav_col = div()
-                .px(px(10.0))
-                .py(px(10.0))
+                .px(px(8.0))
+                .py(px(6.0))
                 .flex()
                 .flex_col()
                 .gap(px(3.0));
@@ -7948,15 +7920,19 @@ impl Render for SettingsModalView {
                     .id(tab_item.id())
                     .h(px(36.0))
                     .px(px(10.0))
-                    .rounded(px(8.0))
+                    .rounded(px(10.0))
                     .bg(if is_active {
-                        pal.accent_soft
+                        if pal.is_dark {
+                            pal.interactive_active
+                        } else {
+                            pal.elevated_bg
+                        }
                     } else {
                         gpui::transparent_black()
                     })
                     .border_1()
                     .border_color(if is_active {
-                        pal.accent_border
+                        pal.specular_elevated
                     } else {
                         gpui::transparent_black()
                     })
@@ -7976,7 +7952,7 @@ impl Render for SettingsModalView {
                         if is_active {
                             s
                         } else {
-                            s.bg(pal.surface2).text_color(pal.text)
+                            s.bg(pal.interactive_hover).text_color(pal.text)
                         }
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -7984,10 +7960,11 @@ impl Render for SettingsModalView {
                         window.focus(&this.nav_focus_handle, cx);
                         this.select_tab(tab_item, cx);
                     }))
-                    .child(icon(
+                    .child(icon_state(
                         tab_item.icon(),
-                        15.0,
-                        if is_active { pal.accent_fg } else { pal.muted },
+                        is_active,
+                        16.5,
+                        if is_active { pal.accent_fg } else { pal.text2 },
                     ))
                     .child(
                         div()
@@ -8027,60 +8004,64 @@ impl Render for SettingsModalView {
                     .child(icon(IconKind::Settings, 15.0, pal.accent_fg))
                     .into_any_element()
             };
-            // GPUI's overflow mask is rectangular. Match the card's inner arc
-            // on the independently painted rail, inset by the card's 1 px border.
-            let rail_radius = card_radius - gpui::Pixels::from(1.0);
+            // Inner glass rail đồng tông trong cùng khung Settings Modal (không đen kịt chia đôi cứng).
             let rail = div()
                 .w(px(rail_w))
                 .flex_shrink_0()
                 .h_full()
-                .rounded_tl(rail_radius)
-                .rounded_bl(rail_radius)
-                .bg(pal.bg2)
-                .border_r_1()
-                .border_color(pal.border)
+                .p(px(10.0))
+                .pr(px(4.0))
                 .flex()
                 .flex_col()
-                .track_focus(&self.nav_focus_handle)
-                .on_key_down(cx.listener(|this, ev, _, cx| {
-                    if this.handle_nav_key_down(ev, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
                 .child(
                     div()
-                        .px(px(14.0))
-                        .py(px(12.0))
-                        .border_b_1()
-                        .border_color(pal.border)
+                        .size_full()
+                        .rounded(px(GLASS_RADII.popover))
+                        .bg(pal.interactive_bg)
+                        .border_1()
+                        .border_color(pal.specular_border)
                         .flex()
-                        .items_center()
-                        .gap(px(9.0))
-                        .flex_shrink_0()
-                        .child(rail_logo)
+                        .flex_col()
+                        .track_focus(&self.nav_focus_handle)
+                        .on_key_down(cx.listener(|this, ev, _, cx| {
+                            if this.handle_nav_key_down(ev, cx) {
+                                cx.stop_propagation();
+                            }
+                        }))
                         .child(
                             div()
+                                .px(px(12.0))
+                                .pt(px(12.0))
+                                .pb(px(8.0))
                                 .flex()
-                                .flex_row()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(px(9.0))
+                                .flex_shrink_0()
+                                .child(rail_logo)
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(pal.text)
-                                        .whitespace_nowrap()
-                                        .child(t(lang, "Thiết lập", "Settings")),
-                                )
-                                .child(pill_badge(
-                                    format!("v{}", env!("CARGO_PKG_VERSION")),
-                                    pal.surface3,
-                                    pal.muted,
-                                )),
-                        ),
-                )
-                .child(nav_col)
-                .child(div().flex_1());
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.5))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(pal.text)
+                                                .whitespace_nowrap()
+                                                .child(t(lang, "Thiết lập", "Settings")),
+                                        )
+                                        .child(pill_badge(
+                                            format!("v{}", env!("CARGO_PKG_VERSION")),
+                                            pal.interactive_active,
+                                            pal.muted,
+                                        )),
+                                ),
+                        )
+                        .child(nav_col)
+                        .child(div().flex_1()),
+                );
 
             let on_close_stage = cx.listener(|this, _, _, cx| {
                 this.close(cx);
@@ -8089,9 +8070,8 @@ impl Render for SettingsModalView {
                 .w_full()
                 .flex_shrink_0()
                 .px(px(18.0))
-                .py(px(12.0))
-                .border_b_1()
-                .border_color(pal.border)
+                .pt(px(14.0))
+                .pb(px(8.0))
                 .flex()
                 .items_center()
                 .justify_between()

@@ -28,7 +28,7 @@ use crate::i18n::{Lang, t};
 use crate::system::profiles::{self, MAX_PROFILES, ProfileMenuItem};
 use crate::system::tray::badge_label;
 use crate::ui::common::{count_badge, render_avatar};
-use crate::ui::icons::{IconKind, icon};
+use crate::ui::icons::{IconKind, icon, icon_state};
 use crate::ui::theme::{GLASS_METRICS, GLASS_RADII, Palette, hex, hexa, palette};
 
 /// 4 tab thanh điều hướng trái: Tin nhắn · Bạn bè · Thông báo · Thùng rác.
@@ -147,7 +147,7 @@ fn rail_nav_btn(
                     .bg(pal.accent),
             )
         })
-        .child(icon(kind, icon_size, icon_color));
+        .child(icon_state(kind, active, icon_size, icon_color));
 
     if let Some(label) = badge {
         if subtle_badge {
@@ -516,7 +516,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                 cx.notify();
             });
         })
-        .child(icon(IconKind::Settings, 19.0, set_icon_color));
+        .child(icon_state(IconKind::Settings, settings_open, 20.0, set_icon_color));
 
     if has_update_notice {
         let dot_color = if update_ready {

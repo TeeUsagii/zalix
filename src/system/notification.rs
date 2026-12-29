@@ -456,8 +456,12 @@ pub fn ensure_windows_aumid_registered() {
     let data_dir = super::window_state::shell_data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
     let icon_path = data_dir.join("zalux.png");
-    if !icon_path.is_file() {
-        let _ = std::fs::write(&icon_path, include_bytes!("../../assets/zalux.png"));
+    let embedded_icon = include_bytes!("../../assets/zalux.png");
+    let needs_write = std::fs::metadata(&icon_path)
+        .map(|m| m.len() != embedded_icon.len() as u64)
+        .unwrap_or(true);
+    if needs_write {
+        let _ = std::fs::write(&icon_path, embedded_icon);
     }
 
     let subkey = to_wide(&format!(

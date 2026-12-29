@@ -588,19 +588,19 @@ pub fn dark_palette() -> Palette {
     };
 
     let canvas_bg = if blur {
-        hexa(0x0e1116, 0.55)
+        hexa(0x090c12, 0.50)
     } else {
-        hex(0x0e1116)
+        hex(0x0a0d13)
     };
     let island_bg = if blur {
-        hexa(0x1a1e26, 0.72)
+        hexa(0x1b212d, 0.76)
     } else {
-        hex(0x161a22)
+        hex(0x161b25)
     };
     let elevated_bg = if blur {
-        hexa(0x242a36, 0.82)
+        hexa(0x262f40, 0.86)
     } else {
-        hex(0x1e2430)
+        hex(0x202736)
     };
     let specular_border = hexa(0xffffff, if blur { 0.10 } else { 0.09 });
     let specular_elevated = hexa(0xffffff, if blur { 0.15 } else { 0.14 });
@@ -614,10 +614,10 @@ pub fn dark_palette() -> Palette {
         elevated_bg,
         interactive_bg: hexa(0xffffff, 0.06),
         interactive_hover: hexa(0xffffff, 0.10),
-        interactive_active: hexa(0xffffff, 0.13),
+        interactive_active: hexa(0xffffff, 0.14),
         specular_border,
         specular_elevated,
-        control_track: hexa(0x0e1116, 0.60),
+        control_track: hexa(0xffffff, 0.055),
         bg: canvas_bg,
         bg2: island_bg,
         rail: island_bg,
@@ -626,14 +626,14 @@ pub fn dark_palette() -> Palette {
         rail_ink: hexa(0xffffff, 0.92),
         rail_hover: hexa(0xffffff, 0.10),
         rail_active: hexa(acc_rgb, 0.18),
-        panel2: hex(0x161a22),
+        panel2: hex(0x1b212e),
         chat_bg: island_bg,
-        surface: hex(0x161a22),
+        surface: hex(0x1b212e),
         surface2: elevated_bg,
-        surface3: hex(0x272e3b),
+        surface3: hex(0x2a3345),
         glass: elevated_bg,
-        border: specular_border,
-        line_soft: hexa(0xffffff, 0.06),
+        border: hexa(0xffffff, 0.065),
+        line_soft: hexa(0xffffff, 0.045),
         border_strong: specular_elevated,
         pinned_bg: elevated_bg,
         composer_bg: elevated_bg,
@@ -672,13 +672,13 @@ fn oled_palette() -> Palette {
         is_oled: true,
         glass_blur: false,
         canvas_bg: black,
-        island_bg: hex(0x0a0b0e),
-        elevated_bg: hex(0x14161b),
+        island_bg: hex(0x0e1117),
+        elevated_bg: hex(0x171c26),
         interactive_bg: hexa(0xffffff, 0.06),
         interactive_hover: hexa(0xffffff, 0.10),
         interactive_active: hexa(0xffffff, 0.14),
-        specular_border: hexa(0xffffff, 0.11),
-        specular_elevated: hexa(0xffffff, 0.18),
+        specular_border: hexa(0xffffff, 0.09),
+        specular_elevated: hexa(0xffffff, 0.15),
         bg: black,
         bg2: black,
         rail: black,
@@ -689,15 +689,15 @@ fn oled_palette() -> Palette {
         rail_fg: hex(0xa6a6ab),
         rail_hover: hexa(0xffffff, 0.10),
         rail_active: hexa(dark.accent_rgb, 0.24),
-        surface: hex(0x101011),
-        surface2: hex(0x1b1b1e),
-        surface3: hex(0x2b2b30),
-        pinned_bg: hex(0x101011),
-        composer_bg: hex(0x14161b),
+        surface: hex(0x12141a),
+        surface2: hex(0x1b1e26),
+        surface3: hex(0x282c36),
+        pinned_bg: hex(0x14171f),
+        composer_bg: hex(0x171c26),
         hover_subtle: hexa(0xffffff, 0.09),
-        border: hexa(0xffffff, 0.12),
-        border_strong: hexa(0xffffff, 0.23),
-        line_soft: hexa(0xffffff, 0.08),
+        border: hexa(0xffffff, 0.075),
+        border_strong: hexa(0xffffff, 0.16),
+        line_soft: hexa(0xffffff, 0.05),
         text: hex(0xf2f2f4),
         text2: hex(0xcdcdd2),
         muted: hex(0xa3a3aa),
@@ -767,17 +767,17 @@ pub fn light_palette() -> Palette {
     };
 
     let canvas_bg = if blur {
-        hexa(0xe6ebf2, 0.62)
+        hexa(0xe2e8f0, 0.65)
     } else {
-        hex(0xe6ebf2)
+        hex(0xe2e8f0)
     };
     let island_bg = if blur {
-        hexa(0xffffff, 0.74)
+        hexa(0xffffff, 0.78)
     } else {
-        hex(0xf7f9fc)
+        hex(0xf8fafc)
     };
     let elevated_bg = if blur {
-        hexa(0xffffff, 0.90)
+        hexa(0xffffff, 0.94)
     } else {
         hex(0xffffff)
     };
@@ -796,7 +796,7 @@ pub fn light_palette() -> Palette {
         interactive_active: hexa(0x0f172a, 0.11),
         specular_border,
         specular_elevated,
-        control_track: hex(0xe6ebf2),
+        control_track: hexa(0x0f172a, 0.05),
         bg: canvas_bg,
         bg2: island_bg,
         rail: hex(rail_rgb),
@@ -805,14 +805,14 @@ pub fn light_palette() -> Palette {
         rail_ink: hex(rail_ink),
         rail_hover: hexa(rail_ink, 0.14),
         rail_active: hexa(rail_ink, 0.22),
-        panel2: hex(0xf7f9fc),
+        panel2: hex(0xf8fafc),
         chat_bg: island_bg,
         surface: hex(0xffffff),
         surface2: hex(0xf1f5f9),
         surface3: hex(0xe6ebf2),
         glass: elevated_bg,
-        border: specular_border,
-        line_soft: hexa(0x0f172a, 0.06),
+        border: hexa(0x0f172a, 0.065),
+        line_soft: hexa(0x0f172a, 0.045),
         border_strong: specular_elevated,
         pinned_bg: elevated_bg,
         composer_bg: elevated_bg,

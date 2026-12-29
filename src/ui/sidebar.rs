@@ -38,7 +38,7 @@ use crate::ui::common::{
     count_badge, fmt_rel_time, pill_badge, render_avatar, render_group_avatar,
     render_inline_preview_text, vertical_scrollbar, vertical_scrollbar_auto,
 };
-use crate::ui::icons::{IconKind, icon};
+use crate::ui::icons::{IconKind, icon, icon_state};
 use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette};
 
 /// Chiều cao cố định mỗi dòng hội thoại trong `uniform_list` (khớp `.thread` + dòng reaction thứ 3).
@@ -1367,7 +1367,7 @@ impl SidebarView {
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(icon(IconKind::Search, 14.0, pal.faint))
+                .child(icon(IconKind::Search, 14.5, pal.muted))
                 .into_any_element()
         };
 
@@ -1511,7 +1511,7 @@ impl SidebarView {
                         cx.notify();
                     });
                 })
-                .child(icon(IconKind::UserPlus, 16.0, pal.text2));
+                .child(icon(IconKind::UserPlus, 17.5, pal.text2));
 
             let st_grp = self.store.clone();
             let create_group_btn = div()
@@ -1538,7 +1538,7 @@ impl SidebarView {
                         cx.notify();
                     });
                 })
-                .child(icon(IconKind::Users, 16.0, pal.text2));
+                .child(icon(IconKind::Users, 17.5, pal.text2));
 
             top_row = top_row.child(add_friend_btn).child(create_group_btn);
         }
@@ -1550,8 +1550,6 @@ impl SidebarView {
             .px(px(11.0))
             .pt(px(10.0))
             .pb(px(6.0))
-            .border_b_1()
-            .border_color(pal.line_soft)
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -3621,9 +3619,8 @@ impl SidebarView {
             .w_full()
             .flex_shrink_0()
             .px(px(12.0))
-            .py(px(11.0))
-            .border_b_1()
-            .border_color(pal.border)
+            .pt(px(12.0))
+            .pb(px(6.0))
             .flex()
             .flex_col()
             .gap(px(9.0))
@@ -3749,16 +3746,14 @@ impl SidebarView {
             chip_bar = chip_bar.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!("nf-chip-{idx}"))))
-                    .px(px(8.0))
+                    .px(px(9.0))
                     .py(px(4.0))
                     .rounded_full()
                     .bg(if active {
                         pal.accent_soft
                     } else {
-                        pal.surface2
+                        pal.interactive_bg
                     })
-                    .border_1()
-                    .border_color(if active { pal.accent } else { pal.border })
                     .text_size(px(11.5))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
@@ -3767,7 +3762,13 @@ impl SidebarView {
                     })
                     .text_color(if active { pal.accent_fg } else { pal.text2 })
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| {
+                        s.bg(if active {
+                            pal.accent_soft
+                        } else {
+                            pal.interactive_hover
+                        })
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.notif_filter = idx;
@@ -4092,32 +4093,18 @@ impl SidebarView {
             ))))
             .w_full()
             .p(px(10.0))
-            .rounded(px(10.0))
+            .rounded(px(GLASS_RADII.card))
             .bg(if is_fresh {
-                if pal.is_dark {
-                    hexa(pal.accent_rgb, 0.13)
-                } else {
-                    hexa(pal.accent_rgb, 0.08)
-                }
+                pal.interactive_bg
             } else {
-                pal.surface
+                gpui::transparent_black()
             })
-            .border_1()
-            .border_color(if is_fresh {
-                if pal.is_dark {
-                    pal.accent_border
-                } else {
-                    hexa(pal.accent_rgb, 0.28)
-                }
-            } else {
-                pal.line_soft
-            })
-            .when(!is_fresh, |el| el.opacity(0.76))
+            .when(!is_fresh, |el| el.opacity(0.80))
             .flex()
             .items_start()
             .gap(px(10.0))
             .cursor_pointer()
-            .hover(move |s| s.bg(pal.surface2))
+            .hover(move |s| s.bg(pal.interactive_hover))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 st_click.update(cx, |s, cx| {
@@ -4328,9 +4315,8 @@ impl SidebarView {
             .w_full()
             .flex_shrink_0()
             .px(px(12.0))
-            .py(px(11.0))
-            .border_b_1()
-            .border_color(pal.border)
+            .pt(px(12.0))
+            .pb(px(6.0))
             .flex()
             .flex_col()
             .gap(px(9.0))
@@ -4713,21 +4699,25 @@ impl SidebarView {
                     let active = rec_filter == kind;
                     div()
                         .id(id)
-                        .px(px(8.0))
-                        .py(px(3.0))
+                        .px(px(9.0))
+                        .py(px(4.0))
                         .rounded_full()
-                        .bg(if active { pal.accent_soft } else { pal.surface2 })
-                        .border_1()
-                        .border_color(if active { pal.accent } else { pal.border })
+                        .bg(if active { pal.accent_soft } else { pal.interactive_bg })
                         .text_size(px(11.0))
                         .font_weight(if active {
                             FontWeight::SEMIBOLD
                         } else {
                             FontWeight::MEDIUM
                         })
-                        .text_color(if active { pal.accent_fg } else { pal.muted })
+                        .text_color(if active { pal.accent_fg } else { pal.text2 })
                         .cursor_pointer()
-                        .hover(move |s| s.bg(pal.surface3))
+                        .hover(move |s| {
+                            s.bg(if active {
+                                pal.accent_soft
+                            } else {
+                                pal.interactive_hover
+                            })
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.recalled_filter_kind = kind;
@@ -4741,12 +4731,12 @@ impl SidebarView {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(8.0))
-                        .bg(pal.surface2)
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded_full()
+                        .bg(pal.interactive_bg)
                         .border_1()
-                        .border_color(pal.border)
+                        .border_color(pal.specular_border)
                         .child(icon(IconKind::Search, 13.0, pal.muted))
                         .child(
                             div().flex_1().min_w_0().child(
@@ -5212,18 +5202,16 @@ impl SidebarView {
                             .id(ElementId::Name(SharedString::from(format!(
                                 "trash-media-{cur_sub}-{idx}"
                             ))))
-                            .mt(px(2.0))
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(7.0))
-                            .bg(pal.surface2)
-                            .border_1()
-                            .border_color(pal.border)
+                            .mt(px(3.0))
+                            .px(px(9.0))
+                            .py(px(4.5))
+                            .rounded_full()
+                            .bg(pal.interactive_bg)
                             .flex()
                             .items_center()
                             .gap(px(5.0))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface3))
+                            .hover(move |s| s.bg(pal.interactive_hover))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
@@ -5280,18 +5268,16 @@ impl SidebarView {
                             .id(ElementId::Name(SharedString::from(format!(
                                 "trash-file-{cur_sub}-{idx}"
                             ))))
-                            .mt(px(2.0))
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(7.0))
-                            .bg(pal.surface2)
-                            .border_1()
-                            .border_color(pal.border)
+                            .mt(px(3.0))
+                            .px(px(9.0))
+                            .py(px(4.5))
+                            .rounded_full()
+                            .bg(pal.interactive_bg)
                             .flex()
                             .items_center()
                             .gap(px(5.0))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface3))
+                            .hover(move |s| s.bg(pal.interactive_hover))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
@@ -5326,15 +5312,14 @@ impl SidebarView {
 
                 let mut card = div()
                     .w_full()
-                    .p(px(10.0))
-                    .rounded(px(10.0))
-                    .bg(pal.surface)
-                    .border_1()
-                    .border_color(pal.border)
+                    .px(px(10.0))
+                    .py(px(9.0))
+                    .rounded(px(GLASS_RADII.card))
+                    .bg(gpui::transparent_black())
                     .flex()
                     .items_start()
                     .gap(px(8.0))
-                    .hover(move |s| s.bg(pal.surface2))
+                    .hover(move |s| s.bg(pal.interactive_bg))
                     .child(col_main);
 
                 if cur_sub == 1 {
@@ -5506,10 +5491,8 @@ impl SidebarView {
                         .w_full()
                         .mt(px(2.0))
                         .py(px(8.0))
-                        .rounded(px(9.0))
-                        .bg(pal.surface2)
-                        .border_1()
-                        .border_color(pal.border)
+                        .rounded(px(GLASS_RADII.card))
+                        .bg(pal.interactive_bg)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -5519,7 +5502,7 @@ impl SidebarView {
                         .text_color(if recalled_loading { pal.muted } else { pal.accent_fg })
                         .when(!recalled_loading, |el| {
                             el.cursor_pointer()
-                                .hover(move |s| s.bg(pal.surface3))
+                                .hover(move |s| s.bg(pal.interactive_hover))
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
                                     chat_actions::load_recalled_page(st_more.clone(), false, cx);
@@ -5897,7 +5880,7 @@ fn render_thread_row(
         );
     }
     if thread.pinned {
-        name_row = name_row.child(icon(IconKind::Pin, 11.5, pal.accent_fg));
+        name_row = name_row.child(icon_state(IconKind::Pin, true, 12.0, pal.accent_fg));
     }
     if !time.is_empty() {
         name_row = name_row.child(

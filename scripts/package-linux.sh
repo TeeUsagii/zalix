@@ -15,8 +15,8 @@ mkdir -p "$DIST_DIR"
 FORMATS="${*:-rpm deb appimage}"
 
 echo "[zalux-pkg] Building release binary (v${VERSION}, ${ARCH})..."
-cargo build --release --bin zalux-r
-BIN="$ROOT_DIR/target/release/zalux-r"
+cargo build --release --bin zalix
+BIN="$ROOT_DIR/target/release/zalix"
 
 build_deb() {
   echo "[zalux-pkg] Packaging .deb (${DEB_ARCH})..."

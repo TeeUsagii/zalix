@@ -32,7 +32,7 @@ use crate::ui::common::{
     render_group_avatar, vertical_scrollbar,
 };
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette};
 
 // ---------------------------------------------------------------------------
 // Sidebar Danh bạ (tuỳ chọn cho cột sidebar trái khi rail_tab == 1)
@@ -212,8 +212,6 @@ pub fn render_contacts_sidebar(
         .child(
             div()
                 .p(px(12.0))
-                .border_t_1()
-                .border_color(pal.border)
                 .child(
                     div()
                         .id("contacts-side-create-group")
@@ -224,13 +222,15 @@ pub fn render_contacts_sidebar(
                         .gap(px(6.0))
                         .py(px(9.0))
                         .px(px(12.0))
-                        .rounded(px(10.0))
-                        .bg(pal.accent)
-                        .text_color(pal.accent_ink)
+                        .rounded(px(GLASS_RADII.card))
+                        .bg(pal.accent_soft)
+                        .border_1()
+                        .border_color(pal.accent_border)
+                        .text_color(pal.accent_fg)
                         .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
-                        .hover(move |s| s.bg(pal.accent2))
+                        .hover(move |s| s.bg(hexa(pal.accent_rgb, if pal.is_dark { 0.26 } else { 0.18 })))
                         .on_click(move |_, _, cx| {
                             let need_load = st_create.read(cx).friends.is_empty();
                             st_create.update(cx, |s, cx| {
@@ -241,7 +241,7 @@ pub fn render_contacts_sidebar(
                                 social_actions::load_contacts_now(st_create.clone(), cx);
                             }
                         })
-                        .child(icon(IconKind::UserPlus, 15.0, pal.accent_ink))
+                        .child(icon(IconKind::UserPlus, 15.0, pal.accent_fg))
                         .child(t(lang, "Tạo nhóm mới", "Create new group")),
                 ),
         )
@@ -1830,17 +1830,34 @@ impl ContactsPaneView {
                         pal: Palette,
                         on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>|
          -> AnyElement {
-            let (bg, hover_bg, fg, border) = if primary {
-                (pal.accent, pal.accent2, pal.accent_ink, pal.accent)
+            let (bg, hover_bg, fg, hover_fg, border) = if primary {
+                (
+                    pal.interactive_bg,
+                    hexa(pal.accent_rgb, if pal.is_dark { 0.22 } else { 0.16 }),
+                    pal.text,
+                    pal.accent_fg,
+                    pal.specular_border,
+                )
             } else {
-                (pal.surface2, pal.surface3, pal.text, pal.border)
+                (
+                    pal.interactive_bg,
+                    pal.interactive_hover,
+                    pal.text2,
+                    pal.text,
+                    gpui::transparent_black(),
+                )
+            };
+            let hover_border = if primary {
+                pal.accent_border
+            } else {
+                border
             };
             div()
                 .id(id)
                 .flex_1()
                 .h(px(32.0))
                 .px(px(10.0))
-                .rounded(px(8.0))
+                .rounded(px(GLASS_RADII.card))
                 .bg(bg)
                 .border_1()
                 .border_color(border)
@@ -1853,13 +1870,17 @@ impl ContactsPaneView {
                 .text_color(fg)
                 .whitespace_nowrap()
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
+                .hover(move |s| {
+                    s.bg(hover_bg)
+                        .text_color(hover_fg)
+                        .border_color(hover_border)
+                })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_click(window, cx);
                 })
-                .child(icon(ico, 13.0, fg))
+                .child(icon(ico, 13.0, if primary { pal.accent_fg } else { fg }))
                 .child(label)
                 .into_any_element()
         };
@@ -1916,11 +1937,10 @@ impl ContactsPaneView {
         if incoming.is_empty() {
             inc_sec = inc_sec.child(
                 div()
-                    .p(px(14.0))
-                    .rounded(px(12.0))
-                    .bg(pal.surface)
-                    .border_1()
-                    .border_color(pal.line_soft)
+                    .px(px(14.0))
+                    .py(px(12.0))
+                    .rounded(px(GLASS_RADII.card))
+                    .bg(pal.interactive_bg)
                     .text_size(px(12.5))
                     .text_color(pal.muted)
                     .child(if loading {
@@ -2081,11 +2101,10 @@ impl ContactsPaneView {
         if sent.is_empty() {
             sent_sec = sent_sec.child(
                 div()
-                    .p(px(14.0))
-                    .rounded(px(12.0))
-                    .bg(pal.surface)
-                    .border_1()
-                    .border_color(pal.line_soft)
+                    .px(px(14.0))
+                    .py(px(12.0))
+                    .rounded(px(GLASS_RADII.card))
+                    .bg(pal.interactive_bg)
                     .text_size(px(12.5))
                     .text_color(pal.muted)
                     .child(t(
@@ -2266,10 +2285,11 @@ impl ContactsPaneView {
                         .flex_col()
                         .gap(px(10.0))
                         .p(px(13.0))
-                        .rounded(px(13.0))
-                        .bg(pal.surface)
+                        .rounded(px(GLASS_RADII.popover))
+                        .bg(pal.elevated_bg)
                         .border_1()
-                        .border_color(pal.border)
+                        .border_color(pal.specular_border)
+                        .shadow(pal.card_shadow())
                         .child(
                             div()
                                 .id(ElementId::Name(SharedString::from(format!(
