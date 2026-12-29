@@ -6,7 +6,7 @@
 
 Con của [Zalux](https://github.com/todo-laterx/zalux-r), cháu của Zalo.
 
-Client Zalo desktop viết bằng Rust + GPUI, fork từ Zalux và làm lại giao diện theo kiểu Floating Glass Islands (lấy cảm hứng từ [`fursonek/smooth`](https://github.com/fursonek/smooth)).
+Client Zalo desktop viết bằng Rust + GPUI, fork từ Zalux và làm lại giao diện theo kiểu Floating Glass Islands.
 
 [Tải bản mới nhất](https://github.com/TeeUsagii/zalix/releases/latest) · [Releases](https://github.com/TeeUsagii/zalix/releases) · [Spec giao diện](docs/smooth-glass-spec.md) · [Báo lỗi](https://github.com/TeeUsagii/zalix/issues)
 
