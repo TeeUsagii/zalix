@@ -179,7 +179,7 @@ pub struct RootShell {
     prev_group_open: bool,
     last_theme: String,
     #[cfg(target_os = "windows")]
-    last_caption_theme: (String, bool),
+    last_caption_theme: (String, bool, bool),
     last_primary: String,
     raw_nav_hovered: bool,
     nav_hovered: bool,
@@ -258,8 +258,13 @@ impl RootShell {
                 let settings = &this.store.read(cx).shell_settings;
                 if this.last_caption_theme.0 != settings.theme
                     || this.last_caption_theme.1 != settings.oled_dark
+                    || this.last_caption_theme.2 != settings.glass_blur
                 {
-                    this.last_caption_theme = (settings.theme.clone(), settings.oled_dark);
+                    this.last_caption_theme = (
+                        settings.theme.clone(),
+                        settings.oled_dark,
+                        settings.glass_blur,
+                    );
                     sync_native_titlebar(window, &settings.theme);
                 }
             }
@@ -424,8 +429,9 @@ impl RootShell {
         theme::sync_gpui_component_theme(&initial_theme, Some(window), cx);
         #[cfg(target_os = "windows")]
         let last_caption_theme = {
+            let ss = &store.read(cx).shell_settings;
             sync_native_titlebar(window, &initial_theme);
-            (initial_theme.clone(), store.read(cx).shell_settings.oled_dark)
+            (initial_theme.clone(), ss.oled_dark, ss.glass_blur)
         };
 
         Self {
@@ -1339,7 +1345,7 @@ fn render_mobile_contacts_tabs(
 #[cfg(target_os = "windows")]
 fn sync_native_titlebar(window: &Window, theme_name: &str) {
     let pal = theme::palette(theme_name);
-    system::window_caption::sync(window, pal.bg2.to_rgb(), pal.text.to_rgb());
+    system::window_caption::sync(window, pal.canvas_bg.to_rgb(), pal.text.to_rgb());
 }
 
 /// Thanh tiêu đề + vùng kéo đổi kích thước dự phòng (Client-Side Decorations)

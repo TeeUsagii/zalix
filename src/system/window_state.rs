@@ -346,6 +346,9 @@ pub struct ShellSettings {
     pub theme: String,
     /// Nền đen tuyệt đối khi giao diện hiện tại là tối.
     pub oled_dark: bool,
+    /// Bật hiệu ứng kính mờ / nền cửa sổ trong suốt (Window Blur / Vibrancy).
+    #[serde(default = "default_true")]
+    pub glass_blur: bool,
     /// Ngôn ngữ hiển thị: `"vi"` | `"en"`.
     pub lang: String,
     /// Tỷ lệ hiển thị toàn bộ giao diện (%).
@@ -465,6 +468,7 @@ impl Default for ShellSettings {
         Self {
             theme: "dark".into(),
             oled_dark: false,
+            glass_blur: true,
             lang: "vi".into(),
             ui_zoom: Self::DEFAULT_ZOOM,
             font_family: "system".into(),
@@ -543,6 +547,7 @@ impl ShellSettings {
         for (k, v) in obj {
             match k.as_str() {
                 "oled_dark"
+                | "glass_blur"
                 | "send_on_enter"
                 | "notifications"
                 | "notify_hide_preview"
@@ -570,6 +575,7 @@ impl ShellSettings {
                     let Some(b) = v.as_bool() else { continue };
                     match k.as_str() {
                         "oled_dark" => out.oled_dark = b,
+                        "glass_blur" => out.glass_blur = b,
                         "send_on_enter" => out.send_on_enter = b,
                         "notifications" => out.notifications = b,
                         "notify_hide_preview" => out.notify_hide_preview = b,
@@ -1588,6 +1594,7 @@ mod tests {
         let s = ShellSettings {
             theme: "light".into(),
             oled_dark: false,
+            glass_blur: true,
             lang: "en".into(),
             ui_zoom: 135,
             font_family: "inter".into(),
@@ -1646,7 +1653,7 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 45);
+        assert_eq!(obj.len(), 46);
         // 5 trường mới (S5) serialize/deserialize chuẩn.
         assert_eq!(v["screenshot_default_send"], false);
         assert_eq!(v["screenshot_show_loupe"], false);
@@ -1656,6 +1663,7 @@ mod tests {
         assert_eq!(v["hotkeys"]["find_in_chat"], "mod+f");
         assert_eq!(v[PIN_STRANGERS], true);
         assert_eq!(v["oled_dark"], false);
+        assert_eq!(v["glass_blur"], true);
         assert_eq!(v["sidebar_bubble_timer_bar"], false);
         assert_eq!(v["primary_color"], "#eab308");
         assert_eq!(v["sidebar_reveal_mode"], "hover");
@@ -1725,6 +1733,17 @@ mod tests {
         assert!(loaded.oled_dark);
         assert_eq!(loaded.theme, "system");
         assert_eq!(loaded.merged_with_patch(&serde_json::json!({"oled_dark":"yes"})), on);
+    }
+
+    #[test]
+    fn glass_blur_defaults_true_and_survives_settings_reload() {
+        let old: ShellSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert!(old.glass_blur);
+        let off = old.merged_with_patch(&serde_json::json!({"glass_blur": false}));
+        let saved = serde_json::to_string(&off).unwrap();
+        let loaded: ShellSettings = serde_json::from_str(&saved).unwrap();
+        assert!(!loaded.glass_blur);
+        assert_eq!(loaded.merged_with_patch(&serde_json::json!({"glass_blur": "no"})), off);
     }
 
     #[test]

@@ -8,15 +8,17 @@ pub(crate) mod custom_font;
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-use gpui::{App, FontFallbacks, Hsla, Window, WindowAppearance};
+use gpui::{App, BoxShadow, FontFallbacks, Hsla, Window, WindowAppearance, point};
 use gpui_component::{Theme, ThemeMode};
 
+use crate::ui::zoom::px;
+
 /// Phông chữ hệ thống mặc định sắc nét chuẩn bản địa (giống Chrome / Antigravity):
-/// - Windows: `"Segoe UI"` (TrueType hinting gốc cho DirectWrite / ClearType)
+/// - Windows: `"Segoe UI Variable"` (DirectWrite / ClearType chuẩn Windows 11, tự fallback Segoe UI)
 /// - macOS: `".AppleSystemUIFont"` (SF Pro)
 /// - Linux: `"Inter"`
 #[cfg(target_os = "windows")]
-pub const NATIVE_UI_FONT_FAMILY: &str = "Segoe UI";
+pub const NATIVE_UI_FONT_FAMILY: &str = "Segoe UI Variable";
 #[cfg(target_os = "macos")]
 pub const NATIVE_UI_FONT_FAMILY: &str = ".AppleSystemUIFont";
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -24,10 +26,74 @@ pub const NATIVE_UI_FONT_FAMILY: &str = "Inter";
 
 static SYSTEM_LIGHT_APPEARANCE: AtomicBool = AtomicBool::new(false);
 static OLED_DARK: AtomicBool = AtomicBool::new(false);
+static GLASS_BLUR: AtomicBool = AtomicBool::new(true);
 
 pub fn set_oled_dark(enabled: bool) {
     OLED_DARK.store(enabled, Ordering::Relaxed);
 }
+
+pub fn set_glass_blur(enabled: bool) {
+    GLASS_BLUR.store(enabled, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn is_glass_blur() -> bool {
+    GLASS_BLUR.load(Ordering::Relaxed)
+}
+
+/// Khoảng cách & kích thước bố cục chuẩn cho phong cách Floating Glass Islands.
+#[derive(Clone, Copy, Debug)]
+pub struct GlassMetrics {
+    pub outer_pad: f32,
+    pub outer_pad_compact: f32,
+    pub island_gap: f32,
+    pub rail_width: f32,
+    pub composer_inset_x: f32,
+    pub composer_inset_bottom: f32,
+    pub header_inset_x: f32,
+    pub header_inset_top: f32,
+    pub bubble_group_gap: f32,
+    pub bubble_turn_gap: f32,
+}
+
+/// Hệ thống bo góc thống nhất (Squircle / Pill feel).
+#[derive(Clone, Copy, Debug)]
+pub struct GlassRadii {
+    pub island: f32,
+    pub composer: f32,
+    pub popover: f32,
+    pub bubble: f32,
+    pub bubble_grouped: f32,
+    pub card: f32,
+    pub menu_item: f32,
+    pub pill: f32,
+}
+
+/// Thông số khoảng cách đảo nổi dùng chung toàn ứng dụng.
+pub const GLASS_METRICS: GlassMetrics = GlassMetrics {
+    outer_pad: 10.0,
+    outer_pad_compact: 8.0,
+    island_gap: 8.0,
+    rail_width: 56.0,
+    composer_inset_x: 12.0,
+    composer_inset_bottom: 10.0,
+    header_inset_x: 10.0,
+    header_inset_top: 8.0,
+    bubble_group_gap: 3.0,
+    bubble_turn_gap: 11.0,
+};
+
+/// Thang bo góc dùng chung toàn ứng dụng.
+pub const GLASS_RADII: GlassRadii = GlassRadii {
+    island: 18.0,
+    composer: 20.0,
+    popover: 14.0,
+    bubble: 17.0,
+    bubble_grouped: 6.0,
+    card: 12.0,
+    menu_item: 8.0,
+    pill: 999.0,
+};
 
 // 0 = unsynced, 1 = dark, 2 = light, 3 = OLED
 static SYNCED_THEME_STATE: AtomicU8 = AtomicU8::new(0);
@@ -79,12 +145,12 @@ pub fn set_primary_color(raw: &str) {
     ACTIVE_PRIMARY_RGB.store(next, Ordering::Relaxed);
 }
 
-/// Mã RGB 24-bit của màu chủ đạo hiện hành (trả về mặc định Zalo Blue nếu chưa tuỳ chỉnh).
+/// Mã RGB 24-bit của màu chủ đạo hiện hành (trả về mặc định Liquid Glass Blue nếu chưa tuỳ chỉnh).
 #[inline]
 pub fn current_primary_rgb(is_light: bool) -> u32 {
     let v = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed);
     if v == DEFAULT_PRIMARY_SENTINEL {
-        if is_light { 0x0068ff } else { 0x0b7cff }
+        if is_light { 0x007aff } else { 0x0a84ff }
     } else {
         v & 0x00ff_ffff
     }
@@ -300,11 +366,28 @@ pub fn hexa(v: u32, a: f32) -> Hsla {
     c.into()
 }
 
-/// Bảng màu toàn cục Zalux.
+/// Bảng màu & Design Tokens toàn cục Zalux (Floating Glass Islands).
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub is_dark: bool,
     pub is_oled: bool,
+    pub glass_blur: bool,
+    /// Nền canvas ngoài cửa sổ (alpha thấp khi bật OS blur, nền đặc tinted khi tắt).
+    pub canvas_bg: Hsla,
+    /// Tầng 1: Bề mặt các đảo kính chính (Rail, Sidebar, Chat, Info).
+    pub island_bg: Hsla,
+    /// Tầng 2: Bề mặt kính nổi (Floating Composer, Header Pill, Popover, Context Menu, Cards).
+    pub elevated_bg: Hsla,
+    /// Tầng 3: Nền phần tử tương tác / ô nhập chìm.
+    pub interactive_bg: Hsla,
+    /// Tầng 3: Trạng thái hover mượt mà.
+    pub interactive_hover: Hsla,
+    /// Tầng 3: Trạng thái active/pressed & active mini glass card.
+    pub interactive_active: Hsla,
+    /// Viền bắt sáng mảnh `1px` cho đảo kính chính (Layer 1).
+    pub specular_border: Hsla,
+    /// Viền bắt sáng `1px` sáng hơn một bậc cho bề mặt nổi (Layer 2 / Active Card).
+    pub specular_elevated: Hsla,
     pub control_track: Hsla,
     pub bg: Hsla,
     pub bg2: Hsla,
@@ -351,6 +434,110 @@ pub struct Palette {
     pub overlay: Hsla,
 }
 
+impl Palette {
+    /// Đổ bóng môi trường mềm đa tầng cho các đảo kính chính (Layer 1).
+    pub fn island_shadow(&self) -> Vec<BoxShadow> {
+        if self.is_oled {
+            return vec![];
+        }
+        if self.is_dark {
+            vec![
+                BoxShadow {
+                    color: hexa(0x000000, 0.28),
+                    offset: point(px(0.0), px(8.0)),
+                    blur_radius: px(24.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hexa(0x000000, 0.20),
+                    offset: point(px(0.0), px(1.0)),
+                    blur_radius: px(2.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ]
+        } else {
+            vec![
+                BoxShadow {
+                    color: hexa(0x0f172a, 0.06),
+                    offset: point(px(0.0), px(4.0)),
+                    blur_radius: px(16.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hexa(0x0f172a, 0.04),
+                    offset: point(px(0.0), px(1.0)),
+                    blur_radius: px(2.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ]
+        }
+    }
+
+    /// Đổ bóng mềm đa tầng cho bề mặt nổi (Floating Composer, Popover, Context Menu, Modals).
+    pub fn elevated_shadow(&self) -> Vec<BoxShadow> {
+        if self.is_dark {
+            vec![
+                BoxShadow {
+                    color: hexa(0x000000, 0.36),
+                    offset: point(px(0.0), px(12.0)),
+                    blur_radius: px(32.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hexa(0x000000, 0.22),
+                    offset: point(px(0.0), px(2.0)),
+                    blur_radius: px(6.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ]
+        } else {
+            vec![
+                BoxShadow {
+                    color: hexa(0x0f172a, 0.10),
+                    offset: point(px(0.0), px(10.0)),
+                    blur_radius: px(28.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hexa(0x0f172a, 0.05),
+                    offset: point(px(0.0), px(2.0)),
+                    blur_radius: px(6.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ]
+        }
+    }
+
+    /// Đổ bóng rất nhẹ cho mini glass card (ví dụ hội thoại đang chọn ở Sidebar).
+    pub fn card_shadow(&self) -> Vec<BoxShadow> {
+        if self.is_dark {
+            vec![BoxShadow {
+                color: hexa(0x000000, 0.18),
+                offset: point(px(0.0), px(2.0)),
+                blur_radius: px(8.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }]
+        } else {
+            vec![BoxShadow {
+                color: hexa(0x0f172a, 0.06),
+                offset: point(px(0.0), px(2.0)),
+                blur_radius: px(8.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }]
+        }
+    }
+}
+
 /// Alias tương thích cho các module tham chiếu `ThemePalette`.
 #[allow(dead_code)]
 pub type ThemePalette = Palette;
@@ -363,33 +550,34 @@ pub fn is_light_theme(theme: &str) -> bool {
         || (t.eq_ignore_ascii_case("system") && SYSTEM_LIGHT_APPEARANCE.load(Ordering::Relaxed))
 }
 
-/// Bảng màu Obsidian Dark (mặc định).
+/// Bảng màu Glass Dark (mặc định — kính khói sâu, viền sáng tinh tế).
 pub fn dark_palette() -> Palette {
+    let blur = is_glass_blur();
     let is_default = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed) == DEFAULT_PRIMARY_SENTINEL;
     let acc_rgb = current_primary_rgb(false);
     let acc2_rgb = if is_default {
-        0x3f9bff
+        0x3b9eff
     } else {
         mix_rgb(acc_rgb, 0xffffff, 0.20)
     };
     let acc_fg_rgb = if is_default {
-        0x7cb9ff
+        0x5eb0ff
     } else {
         readable_accent_fg_rgb(acc_rgb, true)
     };
     let ink_rgb = contrast_ink_rgb(acc_rgb);
     let mine_rgb = if is_default {
-        0x173e73
+        0x17447a
     } else {
-        mix_rgb(0x0d1524, acc_rgb, 0.30)
+        mix_rgb(0x141d2e, acc_rgb, 0.36)
     };
     let mine_bd_rgb = if is_default {
-        0x60a8ff
+        0x6cb8ff
     } else {
         mix_rgb(acc_rgb, 0xffffff, 0.25)
     };
     let (g0, g1, gh0, gh1) = if is_default {
-        (0x1fa2ff, 0x1d4ed8, 0x38b6ff, 0x2563eb)
+        (0x3b9eff, 0x0a84ff, 0x5eb0ff, 0x1d8fff)
     } else {
         (
             mix_rgb(acc_rgb, 0xffffff, 0.16),
@@ -399,53 +587,80 @@ pub fn dark_palette() -> Palette {
         )
     };
 
+    let canvas_bg = if blur {
+        hexa(0x0e1116, 0.55)
+    } else {
+        hex(0x0e1116)
+    };
+    let island_bg = if blur {
+        hexa(0x1a1e26, 0.72)
+    } else {
+        hex(0x161a22)
+    };
+    let elevated_bg = if blur {
+        hexa(0x242a36, 0.82)
+    } else {
+        hex(0x1e2430)
+    };
+    let specular_border = hexa(0xffffff, if blur { 0.10 } else { 0.09 });
+    let specular_elevated = hexa(0xffffff, if blur { 0.15 } else { 0.14 });
+
     Palette {
         is_dark: true,
         is_oled: false,
-        control_track: hexa(0x080c14, 0.55),
-        bg: hex(0x070a10),
-        bg2: hex(0x0b0f17),
-        rail: hex(0x07090f),
-        rail_fg: hex(0x8a97ad),
+        glass_blur: blur,
+        canvas_bg,
+        island_bg,
+        elevated_bg,
+        interactive_bg: hexa(0xffffff, 0.06),
+        interactive_hover: hexa(0xffffff, 0.10),
+        interactive_active: hexa(0xffffff, 0.13),
+        specular_border,
+        specular_elevated,
+        control_track: hexa(0x0e1116, 0.60),
+        bg: canvas_bg,
+        bg2: island_bg,
+        rail: island_bg,
+        rail_fg: hexa(0xffffff, 0.58),
         rail_ink_rgb: 0xffffff,
-        rail_ink: hex(0xffffff),
-        rail_hover: hexa(0xffffff, 0.07),
-        rail_active: hexa(acc_rgb, 0.17),
-        panel2: hex(0x121826),
-        chat_bg: hex(0x080c13),
-        surface: hex(0x111622),
-        surface2: hex(0x161d2b),
-        surface3: hex(0x1e283b),
-        glass: hexa(0x0e131e, 0.96),
-        border: hexa(0xffffff, 0.085),
-        line_soft: hexa(0xffffff, 0.055),
-        border_strong: hexa(0xffffff, 0.16),
-        pinned_bg: hexa(0x101724, 0.82),
-        composer_bg: hexa(0x121927, 0.86),
-        hover_subtle: hexa(0xffffff, 0.065),
-        text: hex(0xeef3fb),
-        text2: hex(0xbcc7d9),
-        muted: hex(0x8a97ad),
-        faint: hex(0x6f7c93),
+        rail_ink: hexa(0xffffff, 0.92),
+        rail_hover: hexa(0xffffff, 0.10),
+        rail_active: hexa(acc_rgb, 0.18),
+        panel2: hex(0x161a22),
+        chat_bg: island_bg,
+        surface: hex(0x161a22),
+        surface2: elevated_bg,
+        surface3: hex(0x272e3b),
+        glass: elevated_bg,
+        border: specular_border,
+        line_soft: hexa(0xffffff, 0.06),
+        border_strong: specular_elevated,
+        pinned_bg: elevated_bg,
+        composer_bg: elevated_bg,
+        hover_subtle: hexa(0xffffff, 0.08),
+        text: hexa(0xffffff, 0.92),
+        text2: hexa(0xffffff, 0.58),
+        muted: hexa(0xffffff, 0.36),
+        faint: hexa(0xffffff, 0.28),
         accent_rgb: acc_rgb,
         accent: hex(acc_rgb),
         accent2: hex(acc2_rgb),
         accent_fg: hex(acc_fg_rgb),
-        accent_soft: hexa(acc_rgb, 0.16),
-        accent_border: hexa(acc2_rgb, 0.32),
+        accent_soft: hexa(acc_rgb, 0.18),
+        accent_border: hexa(acc2_rgb, 0.38),
         accent_ink: hex(ink_rgb),
         accent_grad_start: hex(g0),
         accent_grad_end: hex(g1),
         accent_grad_hover_start: hex(gh0),
         accent_grad_hover_end: hex(gh1),
-        badge: hex(0xff3b3b),
-        green: hex(0x22c55e),
+        badge: hex(0xff453a),
+        green: hex(0x30d158),
         mine: hex(mine_rgb),
-        mine_border: hexa(mine_bd_rgb, 0.30),
+        mine_border: hexa(mine_bd_rgb, 0.28),
         danger: hex(0xf05d67),
-        star: hex(0xeab954),
-        amber: hex(0xf59e0b),
-        overlay: hexa(0x03060c, 0.68),
+        star: hex(0xf5a524),
+        amber: hex(0xf5a524),
+        overlay: hexa(0x06080d, 0.62),
     }
 }
 
@@ -455,6 +670,15 @@ fn oled_palette() -> Palette {
     let black = hex(0x000000);
     Palette {
         is_oled: true,
+        glass_blur: false,
+        canvas_bg: black,
+        island_bg: hex(0x0a0b0e),
+        elevated_bg: hex(0x14161b),
+        interactive_bg: hexa(0xffffff, 0.06),
+        interactive_hover: hexa(0xffffff, 0.10),
+        interactive_active: hexa(0xffffff, 0.14),
+        specular_border: hexa(0xffffff, 0.11),
+        specular_elevated: hexa(0xffffff, 0.18),
         bg: black,
         bg2: black,
         rail: black,
@@ -469,7 +693,7 @@ fn oled_palette() -> Palette {
         surface2: hex(0x1b1b1e),
         surface3: hex(0x2b2b30),
         pinned_bg: hex(0x101011),
-        composer_bg: hex(0x101011),
+        composer_bg: hex(0x14161b),
         hover_subtle: hexa(0xffffff, 0.09),
         border: hexa(0xffffff, 0.12),
         border_strong: hexa(0xffffff, 0.23),
@@ -478,7 +702,7 @@ fn oled_palette() -> Palette {
         text2: hex(0xcdcdd2),
         muted: hex(0xa3a3aa),
         faint: hex(0x8a8a91),
-        mine: hex(mix_rgb(0x101114, dark.accent_rgb, 0.32)),
+        mine: hex(mix_rgb(0x101114, dark.accent_rgb, 0.34)),
         overlay: hexa(0x000000, 0.75),
         ..dark
     }
@@ -504,34 +728,35 @@ pub(super) fn transition_oled_surfaces(mut pal: Palette, level: f32) -> Palette 
     pal
 }
 
-/// Bảng màu giao diện Sáng (Light Theme).
+/// Bảng màu giao diện Sáng (Glass Light — kính sương trong trẻo, không chói gắt).
 pub fn light_palette() -> Palette {
+    let blur = is_glass_blur();
     let is_default = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed) == DEFAULT_PRIMARY_SENTINEL;
     let acc_rgb = current_primary_rgb(true);
     let acc2_rgb = if is_default {
-        0x1877ff
+        0x228bff
     } else {
         mix_rgb(acc_rgb, 0x0b1220, 0.10)
     };
     let acc_fg_rgb = if is_default {
-        0x005ae0
+        0x0066d6
     } else {
         readable_accent_fg_rgb(acc_rgb, false)
     };
     let ink_rgb = contrast_ink_rgb(acc_rgb);
     let rail_rgb = if is_default {
-        0x0068ff
+        0x007aff
     } else {
         mix_rgb(acc_rgb, 0x0b1220, 0.06)
     };
     let rail_ink = contrast_ink_rgb(rail_rgb);
     let mine_rgb = if is_default {
-        0xe5f1ff
+        0xe3f0ff
     } else {
-        mix_rgb(0xffffff, acc_rgb, 0.13)
+        mix_rgb(0xffffff, acc_rgb, 0.14)
     };
     let (g0, g1, gh0, gh1) = if is_default {
-        (0x1fa2ff, 0x1d4ed8, 0x38b6ff, 0x2563eb)
+        (0x228bff, 0x007aff, 0x3b9eff, 0x0066d6)
     } else {
         (
             mix_rgb(acc_rgb, 0xffffff, 0.14),
@@ -541,53 +766,80 @@ pub fn light_palette() -> Palette {
         )
     };
 
+    let canvas_bg = if blur {
+        hexa(0xe6ebf2, 0.62)
+    } else {
+        hex(0xe6ebf2)
+    };
+    let island_bg = if blur {
+        hexa(0xffffff, 0.74)
+    } else {
+        hex(0xf7f9fc)
+    };
+    let elevated_bg = if blur {
+        hexa(0xffffff, 0.90)
+    } else {
+        hex(0xffffff)
+    };
+    let specular_border = hexa(0x0f172a, 0.08);
+    let specular_elevated = hexa(0x0f172a, if blur { 0.10 } else { 0.12 });
+
     Palette {
         is_dark: false,
         is_oled: false,
-        control_track: hex(0xf4f4f2),
-        bg: hex(0xf4f4f2),
-        bg2: hex(0xffffff),
+        glass_blur: blur,
+        canvas_bg,
+        island_bg,
+        elevated_bg,
+        interactive_bg: hexa(0x0f172a, 0.05),
+        interactive_hover: hexa(0x0f172a, 0.08),
+        interactive_active: hexa(0x0f172a, 0.11),
+        specular_border,
+        specular_elevated,
+        control_track: hex(0xe6ebf2),
+        bg: canvas_bg,
+        bg2: island_bg,
         rail: hex(rail_rgb),
         rail_fg: hexa(rail_ink, 0.86),
         rail_ink_rgb: rail_ink,
         rail_ink: hex(rail_ink),
         rail_hover: hexa(rail_ink, 0.14),
         rail_active: hexa(rail_ink, 0.22),
-        panel2: hex(0xf7f7f5),
-        chat_bg: hex(0xecebe7),
+        panel2: hex(0xf7f9fc),
+        chat_bg: island_bg,
         surface: hex(0xffffff),
-        surface2: hex(0xf4f4f2),
-        surface3: hex(0xe8e8e5),
-        glass: hexa(0xffffff, 0.96),
-        border: hexa(0x0f172a, 0.10),
+        surface2: hex(0xf1f5f9),
+        surface3: hex(0xe6ebf2),
+        glass: elevated_bg,
+        border: specular_border,
         line_soft: hexa(0x0f172a, 0.06),
-        border_strong: hexa(0x0f172a, 0.18),
-        pinned_bg: hex(0xf1f5f9),
-        composer_bg: hex(0xffffff),
+        border_strong: specular_elevated,
+        pinned_bg: elevated_bg,
+        composer_bg: elevated_bg,
         hover_subtle: hexa(0x0f172a, 0.06),
-        text: hex(0x111827),
-        text2: hex(0x374151),
-        muted: hex(0x6b7280),
-        faint: hex(0x8c95a3),
+        text: hexa(0x0f172a, 0.90),
+        text2: hexa(0x0f172a, 0.56),
+        muted: hexa(0x0f172a, 0.36),
+        faint: hexa(0x0f172a, 0.28),
         accent_rgb: acc_rgb,
         accent: hex(acc_rgb),
         accent2: hex(acc2_rgb),
         accent_fg: hex(acc_fg_rgb),
-        accent_soft: hexa(acc_rgb, 0.11),
-        accent_border: hexa(acc_rgb, 0.26),
+        accent_soft: hexa(acc_rgb, 0.12),
+        accent_border: hexa(acc_rgb, 0.28),
         accent_ink: hex(ink_rgb),
         accent_grad_start: hex(g0),
         accent_grad_end: hex(g1),
         accent_grad_hover_start: hex(gh0),
         accent_grad_hover_end: hex(gh1),
-        badge: hex(0xff3b3b),
+        badge: hex(0xff3b30),
         green: hex(0x16a34a),
         mine: hex(mine_rgb),
         mine_border: hexa(acc_rgb, 0.20),
         danger: hex(0xd92d20),
         star: hex(0xd97706),
         amber: hex(0xd97706),
-        overlay: hexa(0x0f172a, 0.42),
+        overlay: hexa(0x0f172a, 0.38),
     }
 }
 
@@ -616,7 +868,8 @@ pub fn sync_gpui_component_theme(theme: &str, window: Option<&mut Window>, cx: &
     } else {
         ThemeMode::Dark
     };
-    let target_tag: u8 = if light { 2 } else if OLED_DARK.load(Ordering::Relaxed) { 3 } else { 1 };
+    let base_tag: u8 = if light { 2 } else if OLED_DARK.load(Ordering::Relaxed) { 3 } else { 1 };
+    let target_tag: u8 = (base_tag << 1) | u8::from(is_glass_blur());
     let mode_changed = cx
         .try_global::<Theme>()
         .map(|t| t.mode != target)
@@ -672,18 +925,18 @@ fn text_selection_color(pal: &Palette) -> Hsla {
 
 fn apply_component_palette(th: &mut Theme, pal: Palette) {
     let c = &mut th.colors;
-    c.background = pal.bg;
+    c.background = pal.canvas_bg;
     c.foreground = pal.text;
-    c.border = pal.border;
-    c.input = pal.border_strong;
+    c.border = pal.specular_border;
+    c.input = pal.specular_elevated;
     c.ring = pal.accent;
     c.caret = pal.accent_fg;
     c.selection = text_selection_color(&pal);
-    c.accent = pal.surface3;
+    c.accent = pal.interactive_active;
     c.accent_foreground = pal.text;
-    c.muted = pal.surface2;
+    c.muted = pal.interactive_bg;
     c.muted_foreground = pal.muted;
-    c.popover = pal.surface;
+    c.popover = pal.elevated_bg;
     c.popover_foreground = pal.text;
     c.primary = pal.accent;
     c.primary_hover = pal.accent2;
@@ -748,6 +1001,28 @@ mod tests {
         assert_ne!(d.bg, l.bg);
         assert_ne!(d.chat_bg, l.chat_bg);
         assert_ne!(d.mine, l.mine);
+    }
+
+    #[test]
+    fn glass_tokens_switch_between_blur_and_solid_fallback() {
+        set_glass_blur(true);
+        let d_blur = dark_palette();
+        let l_blur = light_palette();
+        assert!(d_blur.glass_blur && l_blur.glass_blur);
+        assert!(d_blur.canvas_bg.a < 1.0 && d_blur.island_bg.a < 1.0 && d_blur.elevated_bg.a < 1.0);
+        assert!(l_blur.canvas_bg.a < 1.0 && l_blur.island_bg.a < 1.0 && l_blur.elevated_bg.a < 1.0);
+
+        set_glass_blur(false);
+        let d_solid = dark_palette();
+        let l_solid = light_palette();
+        assert!(!d_solid.glass_blur && !l_solid.glass_blur);
+        assert!((d_solid.canvas_bg.a - 1.0).abs() < 1e-4);
+        assert!((d_solid.island_bg.a - 1.0).abs() < 1e-4);
+        assert!((l_solid.canvas_bg.a - 1.0).abs() < 1e-4);
+        assert!((l_solid.island_bg.a - 1.0).abs() < 1e-4);
+
+        // Khôi phục mặc định cho các test khác.
+        set_glass_blur(true);
     }
 
     #[test]

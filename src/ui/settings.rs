@@ -158,6 +158,7 @@ fn apply_shell_patch(
     let next = SystemManager::update_shell_settings(patch);
     let theme_now = next.theme.clone();
     crate::ui::theme::set_oled_dark(next.oled_dark);
+    crate::ui::theme::set_glass_blur(next.glass_blur);
     crate::ui::theme::set_ui_font_pref(&next.font_family);
     crate::ui::theme::set_primary_color(&next.primary_color);
     store.update(cx, |s, cx| {

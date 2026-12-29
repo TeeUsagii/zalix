@@ -26,8 +26,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, Entity, QuitMode, TitlebarOptions, WindowBounds,
-    WindowDecorations, WindowHandle, WindowOptions,
+    App, AppContext, AsyncApp, Bounds, Entity, QuitMode, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowHandle, WindowOptions,
 };
 use gpui_component::Root;
 
@@ -67,10 +67,15 @@ fn open_main_window(
     cx: &mut App,
 ) {
     *reopening_main.borrow_mut() = true;
-    let (logged_in, me_name) = {
+    let (logged_in, me_name, glass_blur, oled_dark) = {
         let s = store.read(cx);
         let name = if s.app_lock.locked() { "" } else { s.me.name.trim() };
-        (s.logged_in, name.to_string())
+        (
+            s.logged_in,
+            name.to_string(),
+            s.shell_settings.glass_blur,
+            s.shell_settings.oled_dark,
+        )
     };
     let (w, h, maximized) = if logged_in {
         let (sw, sh, smax) = system::saved_chat_window_size();
@@ -115,6 +120,12 @@ fn open_main_window(
         "Zalux".to_string()
     };
 
+    let window_background = if glass_blur && !oled_dark && !selftest::is_headless_self_test() {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
+    };
+
     let opts = WindowOptions {
         window_bounds: Some(window_bounds),
         titlebar: Some(TitlebarOptions {
@@ -128,6 +139,7 @@ fn open_main_window(
         app_id: Some("zalux-r".to_string()),
         window_min_size: Some(ui::zoom::unscaled_window_size(boot_win.min_w, boot_win.min_h)),
         window_decorations: Some(WindowDecorations::Server),
+        window_background,
         icon,
         ..Default::default()
     };
@@ -1075,6 +1087,7 @@ fn main() {
             }
         }
         ui::theme::set_oled_dark(store.read(cx).shell_settings.oled_dark);
+        ui::theme::set_glass_blur(store.read(cx).shell_settings.glass_blur);
         ui::theme::set_ui_font_pref(&initial_font);
         ui::theme::set_primary_color(&initial_primary);
         ui::theme::sync_gpui_component_theme(&initial_theme, None, cx);
