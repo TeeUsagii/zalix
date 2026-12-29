@@ -1569,34 +1569,35 @@ impl ComposerView {
             .items_center()
             .gap(px(8.0))
             .px(px(12.0))
-            .py(px(8.0))
+            .py(px(7.0))
             .rounded(px(GLASS_RADII.popover))
             .bg(pal.elevated_bg)
             .border_1()
-            .border_color(pal.specular_elevated)
+            .border_color(pal.specular_border)
             .shadow(pal.card_shadow())
-            .child(
-                div()
-                    .w(px(3.0))
-                    .h(px(30.0))
-                    .rounded_full()
-                    .bg(pal.accent)
-                    .flex_shrink_0(),
-            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(1.0))
+                    .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.accent_fg)
-                            .truncate()
-                            .child(who),
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .child(icon(IconKind::Reply, 12.5, pal.text2))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.text)
+                                    .truncate()
+                                    .child(who),
+                            ),
                     )
                     .child(
                         div().w_full().flex().items_center().child(
@@ -1604,7 +1605,7 @@ impl ComposerView {
                                 &self.store,
                                 &snippet,
                                 12.0,
-                                pal.muted,
+                                pal.text2,
                                 FontWeight::NORMAL,
                                 cx,
                             ),
@@ -1615,13 +1616,13 @@ impl ComposerView {
                 div()
                     .id("reply-cancel")
                     .size(px(26.0))
-                    .rounded(px(7.0))
+                    .rounded(px(8.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| s.bg(pal.interactive_hover))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         // Khung chính: X chỉ bỏ quote, giữ nháp. Lightbox: X bỏ luôn nháp.

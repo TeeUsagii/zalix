@@ -750,24 +750,27 @@ impl Render for ProfileModalView {
                                             .mt(px(2.0))
                                             .px(px(10.0))
                                             .py(px(5.0))
-                                            .rounded(px(8.0))
-                                            .bg(pal.accent_soft)
+                                            .rounded(px(10.0))
+                                            .bg(pal.interactive_bg)
                                             .border_1()
-                                            .border_color(hexa(0x0b7cff, 0.28))
+                                            .border_color(pal.specular_border)
                                             .flex()
                                             .items_center()
                                             .gap(px(6.0))
                                             .w(px(156.0))
                                             .justify_center()
                                             .cursor_pointer()
-                                            .hover(move |s| s.bg(hexa(0x0b7cff, 0.24)))
+                                            .hover(move |s| {
+                                                s.bg(pal.interactive_hover)
+                                                    .border_color(pal.specular_elevated)
+                                            })
                                             .on_click(on_upload_avatar)
-                                            .child(icon(IconKind::Camera, 13.0, pal.accent_fg))
+                                            .child(icon(IconKind::Camera, 13.0, pal.text2))
                                             .child(
                                                 div()
                                                     .text_size(px(12.0))
                                                     .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(pal.accent_fg)
+                                                    .text_color(pal.text)
                                                     .child(t(
                                                         lang,
                                                         "Đổi ảnh đại diện",
@@ -783,11 +786,9 @@ impl Render for ProfileModalView {
                             div()
                                 .w_full()
                                 .px(px(12.0))
-                                .py(px(4.0))
+                                .py(px(6.0))
                                 .rounded(px(12.0))
-                                .bg(pal.surface2)
-                                .border_1()
-                                .border_color(pal.border)
+                                .bg(pal.interactive_bg)
                                 .child(info_rows),
                         )
                     })
@@ -797,9 +798,7 @@ impl Render for ProfileModalView {
                             .w_full()
                             .p(px(14.0))
                             .rounded(px(12.0))
-                            .bg(pal.surface2)
-                            .border_1()
-                            .border_color(pal.border)
+                            .bg(pal.interactive_bg)
                             .flex()
                             .flex_col()
                             .gap(px(10.0))
@@ -957,24 +956,26 @@ impl Render for ProfileModalView {
                                     .flex_wrap()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child({
-                                        let fg = pal.accent_fg;
+                                    .child(
                                         div()
                                             .id("profile-open-sync")
                                             .px(px(11.0))
                                             .py(px(7.0))
-                                            .rounded(px(9.0))
-                                            .bg(hexa(0x0b7cff, if pal.is_dark { 0.14 } else { 0.08 }))
+                                            .rounded(px(10.0))
+                                            .bg(pal.interactive_bg)
                                             .border_1()
-                                            .border_color(hexa(0x0b7cff, 0.24))
+                                            .border_color(pal.specular_border)
                                             .flex()
                                             .items_center()
                                             .gap(px(6.0))
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(fg)
+                                            .text_color(pal.text)
                                             .cursor_pointer()
-                                            .hover(move |s| s.bg(hexa(0x0b7cff, if pal.is_dark { 0.22 } else { 0.14 })))
+                                            .hover(move |s| {
+                                                s.bg(pal.interactive_hover)
+                                                    .border_color(pal.specular_elevated)
+                                            })
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 st_sync.update(cx, |s, cx| {
@@ -984,31 +985,29 @@ impl Render for ProfileModalView {
                                                 });
                                                 call_actions::sync_check(st_sync.clone(), cx);
                                             })
-                                            .child(icon(IconKind::Cloud, 13.5, fg))
-                                            .child(t(lang, "Đồng bộ tin nhắn", "Sync messages"))
-                                    })
-                                    .child({
-                                        let fg = if pal.is_dark {
-                                            crate::ui::theme::hex(0xa78bfa)
-                                        } else {
-                                            crate::ui::theme::hex(0x6d28d9)
-                                        };
+                                            .child(icon(IconKind::Cloud, 13.5, pal.text2))
+                                            .child(t(lang, "Đồng bộ tin nhắn", "Sync messages")),
+                                    )
+                                    .child(
                                         div()
                                             .id("profile-open-storage")
                                             .px(px(11.0))
                                             .py(px(7.0))
-                                            .rounded(px(9.0))
-                                            .bg(hexa(0x8b5cf6, if pal.is_dark { 0.14 } else { 0.08 }))
+                                            .rounded(px(10.0))
+                                            .bg(pal.interactive_bg)
                                             .border_1()
-                                            .border_color(hexa(0x8b5cf6, 0.26))
+                                            .border_color(pal.specular_border)
                                             .flex()
                                             .items_center()
                                             .gap(px(6.0))
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(fg)
+                                            .text_color(pal.text)
                                             .cursor_pointer()
-                                            .hover(move |s| s.bg(hexa(0x8b5cf6, if pal.is_dark { 0.22 } else { 0.15 })))
+                                            .hover(move |s| {
+                                                s.bg(pal.interactive_hover)
+                                                    .border_color(pal.specular_elevated)
+                                            })
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 st_storage.update(cx, |s, cx| {
@@ -1017,18 +1016,18 @@ impl Render for ProfileModalView {
                                                     cx.notify();
                                                 });
                                             })
-                                            .child(icon(IconKind::PieChart, 13.5, fg))
-                                            .child(t(lang, "Dung lượng", "Storage"))
-                                    })
+                                            .child(icon(IconKind::PieChart, 13.5, pal.text2))
+                                            .child(t(lang, "Dung lượng", "Storage")),
+                                    )
                                     .child(
                                         div()
                                             .id("profile-open-settings")
                                             .px(px(11.0))
                                             .py(px(7.0))
-                                            .rounded(px(9.0))
-                                            .bg(pal.surface2)
+                                            .rounded(px(10.0))
+                                            .bg(pal.interactive_bg)
                                             .border_1()
-                                            .border_color(pal.border)
+                                            .border_color(pal.specular_border)
                                             .flex()
                                             .items_center()
                                             .gap(px(6.0))
@@ -1036,7 +1035,10 @@ impl Render for ProfileModalView {
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(pal.text)
                                             .cursor_pointer()
-                                            .hover(move |s| s.bg(pal.surface3))
+                                            .hover(move |s| {
+                                                s.bg(pal.interactive_hover)
+                                                    .border_color(pal.specular_elevated)
+                                            })
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 st_settings.update(cx, |s, cx| {
@@ -1045,7 +1047,7 @@ impl Render for ProfileModalView {
                                                     cx.notify();
                                                 });
                                             })
-                                            .child(icon(IconKind::Settings, 13.5, pal.muted))
+                                            .child(icon(IconKind::Settings, 13.5, pal.text2))
                                             .child(t(lang, "Thiết lập Zalix", "Zalix Settings")),
                                     )
                                     .child(
@@ -1053,10 +1055,10 @@ impl Render for ProfileModalView {
                                             .id("profile-open-logout")
                                             .px(px(11.0))
                                             .py(px(7.0))
-                                            .rounded(px(9.0))
-                                            .bg(hexa(0xf05d67, if pal.is_dark { 0.14 } else { 0.08 }))
+                                            .rounded(px(10.0))
+                                            .bg(pal.interactive_bg)
                                             .border_1()
-                                            .border_color(hexa(0xf05d67, 0.28))
+                                            .border_color(pal.specular_border)
                                             .flex()
                                             .items_center()
                                             .gap(px(6.0))
@@ -1064,7 +1066,12 @@ impl Render for ProfileModalView {
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(pal.danger)
                                             .cursor_pointer()
-                                            .hover(|s| s.bg(hexa(0xf05d67, 0.20)))
+                                            .hover(move |s| {
+                                                s.bg(hexa(
+                                                    0xf05d67,
+                                                    if pal.is_dark { 0.14 } else { 0.08 },
+                                                ))
+                                            })
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 st_logout.update(cx, |s, cx| {

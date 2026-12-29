@@ -588,22 +588,22 @@ pub fn dark_palette() -> Palette {
     };
 
     let canvas_bg = if blur {
-        hexa(0x090c12, 0.50)
+        hexa(0x070a0f, 0.56)
     } else {
-        hex(0x0a0d13)
+        hex(0x070a0f)
     };
     let island_bg = if blur {
-        hexa(0x1b212d, 0.76)
+        hexa(0x1b212e, 0.84)
     } else {
-        hex(0x161b25)
+        hex(0x181e29)
     };
     let elevated_bg = if blur {
-        hexa(0x262f40, 0.86)
+        hexa(0x1a1f2a, 0.96)
     } else {
-        hex(0x202736)
+        hex(0x1c2230)
     };
-    let specular_border = hexa(0xffffff, if blur { 0.10 } else { 0.09 });
-    let specular_elevated = hexa(0xffffff, if blur { 0.15 } else { 0.14 });
+    let specular_border = hexa(0xffffff, if blur { 0.12 } else { 0.11 });
+    let specular_elevated = hexa(0xffffff, if blur { 0.17 } else { 0.16 });
 
     Palette {
         is_dark: true,
@@ -660,7 +660,7 @@ pub fn dark_palette() -> Palette {
         danger: hex(0xf05d67),
         star: hex(0xf5a524),
         amber: hex(0xf5a524),
-        overlay: hexa(0x06080d, 0.62),
+        overlay: hexa(0x04060a, 0.54),
     }
 }
 
@@ -672,13 +672,13 @@ fn oled_palette() -> Palette {
         is_oled: true,
         glass_blur: false,
         canvas_bg: black,
-        island_bg: hex(0x0e1117),
-        elevated_bg: hex(0x171c26),
+        island_bg: hex(0x0f131a),
+        elevated_bg: hex(0x161b25),
         interactive_bg: hexa(0xffffff, 0.06),
         interactive_hover: hexa(0xffffff, 0.10),
         interactive_active: hexa(0xffffff, 0.14),
-        specular_border: hexa(0xffffff, 0.09),
-        specular_elevated: hexa(0xffffff, 0.15),
+        specular_border: hexa(0xffffff, 0.11),
+        specular_elevated: hexa(0xffffff, 0.17),
         bg: black,
         bg2: black,
         rail: black,
@@ -767,22 +767,22 @@ pub fn light_palette() -> Palette {
     };
 
     let canvas_bg = if blur {
-        hexa(0xe2e8f0, 0.65)
+        hexa(0xdce3ee, 0.68)
     } else {
-        hex(0xe2e8f0)
+        hex(0xdce3ee)
     };
     let island_bg = if blur {
-        hexa(0xffffff, 0.78)
+        hexa(0xffffff, 0.82)
     } else {
-        hex(0xf8fafc)
+        hex(0xf9fbfe)
     };
     let elevated_bg = if blur {
-        hexa(0xffffff, 0.94)
+        hexa(0xfafcff, 0.96)
     } else {
-        hex(0xffffff)
+        hex(0xfafcff)
     };
-    let specular_border = hexa(0x0f172a, 0.08);
-    let specular_elevated = hexa(0x0f172a, if blur { 0.10 } else { 0.12 });
+    let specular_border = hexa(0x0f172a, 0.09);
+    let specular_elevated = hexa(0x0f172a, 0.13);
 
     Palette {
         is_dark: false,
@@ -839,7 +839,7 @@ pub fn light_palette() -> Palette {
         danger: hex(0xd92d20),
         star: hex(0xd97706),
         amber: hex(0xd97706),
-        overlay: hexa(0x0f172a, 0.38),
+        overlay: hexa(0x0f172a, 0.44),
     }
 }
 

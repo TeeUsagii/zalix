@@ -488,13 +488,20 @@ pub fn same_sender(a: &Message, b: &Message) -> bool {
     sa == sb
 }
 
-/// Cùng người gửi và cách nhau dưới 5 phút, cùng ngày.
+/// Cùng người gửi, cùng ngày, cách nhau dưới 5 phút, và không phải tin thu hồi / thẻ OA lớn.
 pub fn same_group(a: &Message, b: &Message) -> bool {
     if !same_sender(a, b) {
         return false;
     }
+    let is_recalled = |m: &Message| m.kind == "recall" || m.kind == "chat.undo";
+    if is_recalled(a) || is_recalled(b) {
+        return false;
+    }
+    if a.rich.is_some() || b.rich.is_some() {
+        return false;
+    }
     if a.ts <= 0 || b.ts <= 0 {
-        return true;
+        return false;
     }
     if day_of(a.ts) != day_of(b.ts) {
         return false;

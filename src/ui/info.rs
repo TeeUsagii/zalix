@@ -4251,13 +4251,6 @@ pub fn render_person_card(
             pal.accent_fg,
         ));
     }
-    if is_self {
-        badges = badges.child(pill_badge(
-            t(lang, "Tài khoản của bạn", "Your account"),
-            pal.surface3,
-            pal.text2,
-        ));
-    }
 
     let st_self_cam = store.clone();
     let st_self_name_ed = store.clone();
@@ -4268,9 +4261,9 @@ pub fn render_person_card(
                 .id("pc-avatar-btn")
                 .p(px(3.0))
                 .rounded_full()
-                .bg(pal.glass)
+                .bg(pal.island_bg)
                 .border_1()
-                .border_color(pal.border_strong)
+                .border_color(pal.specular_border)
                 .when(!av_click_u.is_empty(), |el| {
                     el.cursor_pointer().on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -4292,16 +4285,17 @@ pub fn render_person_card(
                 .absolute()
                 .right(px(0.0))
                 .bottom(px(0.0))
-                .size(px(28.0))
+                .size(px(26.0))
                 .rounded_full()
-                .bg(pal.accent)
-                .border_2()
-                .border_color(pal.glass)
+                .bg(pal.elevated_bg)
+                .border_1()
+                .border_color(pal.specular_elevated)
+                .shadow(pal.card_shadow())
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.accent2))
+                .hover(move |s| s.bg(pal.interactive_hover))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     st_self_cam.update(cx, |s, cx| {
@@ -4310,7 +4304,7 @@ pub fn render_person_card(
                         cx.notify();
                     });
                 })
-                .child(icon(IconKind::Camera, 13.0, pal.accent_ink)),
+                .child(icon(IconKind::Camera, 12.5, pal.text)),
         );
     }
 
@@ -4594,17 +4588,22 @@ pub fn render_person_card(
                         .id("pc-self-edit")
                         .flex_1()
                         .h(px(36.0))
-                        .rounded(px(9.0))
-                        .bg(pal.accent)
-                        .text_color(pal.accent_ink)
+                        .rounded(px(10.0))
+                        .bg(pal.interactive_bg)
+                        .border_1()
+                        .border_color(pal.specular_border)
+                        .text_color(pal.text)
                         .flex()
                         .items_center()
                         .justify_center()
                         .gap(px(6.0))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
                         .cursor_pointer()
-                        .hover(move |s| s.bg(pal.accent2))
+                        .hover(move |s| {
+                            s.bg(pal.interactive_hover)
+                                .border_color(pal.specular_elevated)
+                        })
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             st_ed.update(cx, |s, cx| {
@@ -4613,7 +4612,7 @@ pub fn render_person_card(
                                 cx.notify();
                             });
                         })
-                        .child(icon(IconKind::Edit, 14.0, pal.accent_ink))
+                        .child(icon(IconKind::Edit, 14.0, pal.text2))
                         .child(t(lang, "Cập nhật thông tin", "Edit profile")),
                 )
                 .child(
@@ -4621,19 +4620,22 @@ pub fn render_person_card(
                         .id("pc-self-avatar-open")
                         .flex_1()
                         .h(px(36.0))
-                        .rounded(px(9.0))
-                        .bg(pal.surface2)
+                        .rounded(px(10.0))
+                        .bg(pal.interactive_bg)
                         .border_1()
-                        .border_color(pal.border)
+                        .border_color(pal.specular_border)
                         .text_color(pal.text)
                         .flex()
                         .items_center()
                         .justify_center()
                         .gap(px(6.0))
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .cursor_pointer()
-                        .hover(move |s| s.bg(pal.surface3))
+                        .hover(move |s| {
+                            s.bg(pal.interactive_hover)
+                                .border_color(pal.specular_elevated)
+                        })
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             st_av_btn.update(cx, |s, cx| {
@@ -4784,17 +4786,15 @@ pub fn render_person_card(
         || (!zalo_name.is_empty() && zalo_name != display);
     if has_info {
         let mut info_box = div()
-            .p(px(10.0))
-            .rounded(px(11.0))
-            .bg(pal.surface2)
-            .border_1()
-            .border_color(pal.border)
+            .p(px(12.0))
+            .rounded(px(12.0))
+            .bg(pal.interactive_bg)
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(7.0))
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.text2)
                     .child(t(lang, "Thông tin cá nhân", "Personal info")),
@@ -4843,17 +4843,18 @@ pub fn render_person_card(
         let st_sy = store.clone();
         let st_st = store.clone();
         let st_lo = store.clone();
+        let logout_hover_bg = hexa(0xf05d67, if pal.is_dark { 0.14 } else { 0.08 });
         scroll = scroll.child(
             div()
-                .pt(px(8.0))
+                .pt(px(10.0))
                 .border_t_1()
-                .border_color(pal.border)
+                .border_color(pal.line_soft)
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(pal.text2)
                         .child(t(lang, "Tài khoản & dữ liệu", "Account & data")),
@@ -4869,20 +4870,21 @@ pub fn render_person_card(
                                 .flex_1()
                                 .h(px(34.0))
                                 .px(px(8.0))
-                                .rounded(px(9.0))
-                                .bg(hexa(0x0b7cff, if pal.is_dark { 0.14 } else { 0.08 }))
+                                .rounded(px(10.0))
+                                .bg(pal.interactive_bg)
                                 .border_1()
-                                .border_color(hexa(0x0b7cff, if pal.is_dark { 0.28 } else { 0.22 }))
+                                .border_color(pal.specular_border)
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .gap(px(5.0))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(pal.accent_fg)
+                                .text_color(pal.text)
                                 .cursor_pointer()
                                 .hover(move |s| {
-                                    s.bg(hexa(0x0b7cff, if pal.is_dark { 0.22 } else { 0.14 }))
+                                    s.bg(pal.interactive_hover)
+                                        .border_color(pal.specular_elevated)
                                 })
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
@@ -4893,34 +4895,30 @@ pub fn render_person_card(
                                     });
                                     call_actions::sync_check(st_sy.clone(), cx);
                                 })
-                                .child(icon(IconKind::Cloud, 13.5, pal.accent_fg))
+                                .child(icon(IconKind::Cloud, 13.5, pal.text2))
                                 .child(t(lang, "Đồng bộ", "Sync")),
                         )
-                        .child({
-                            let pie_fg = if pal.is_dark {
-                                hex(0xa78bfa)
-                            } else {
-                                hex(0x6d28d9)
-                            };
+                        .child(
                             div()
                                 .id("pc-self-storage")
                                 .flex_1()
                                 .h(px(34.0))
                                 .px(px(8.0))
-                                .rounded(px(9.0))
-                                .bg(hexa(0x8b5cf6, if pal.is_dark { 0.14 } else { 0.08 }))
+                                .rounded(px(10.0))
+                                .bg(pal.interactive_bg)
                                 .border_1()
-                                .border_color(hexa(0x8b5cf6, if pal.is_dark { 0.30 } else { 0.22 }))
+                                .border_color(pal.specular_border)
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .gap(px(5.0))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(pie_fg)
+                                .text_color(pal.text)
                                 .cursor_pointer()
                                 .hover(move |s| {
-                                    s.bg(hexa(0x8b5cf6, if pal.is_dark { 0.22 } else { 0.15 }))
+                                    s.bg(pal.interactive_hover)
+                                        .border_color(pal.specular_elevated)
                                 })
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
@@ -4930,19 +4928,19 @@ pub fn render_person_card(
                                         cx.notify();
                                     });
                                 })
-                                .child(icon(IconKind::PieChart, 13.5, pie_fg))
-                                .child(t(lang, "Dung lượng", "Storage"))
-                        })
+                                .child(icon(IconKind::PieChart, 13.5, pal.text2))
+                                .child(t(lang, "Dung lượng", "Storage")),
+                        )
                         .child(
                             div()
                                 .id("pc-self-logout")
                                 .flex_1()
                                 .h(px(34.0))
                                 .px(px(8.0))
-                                .rounded(px(9.0))
-                                .bg(hexa(0xf05d67, if pal.is_dark { 0.12 } else { 0.08 }))
+                                .rounded(px(10.0))
+                                .bg(pal.interactive_bg)
                                 .border_1()
-                                .border_color(hexa(0xf05d67, 0.28))
+                                .border_color(pal.specular_border)
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -4951,7 +4949,7 @@ pub fn render_person_card(
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.danger)
                                 .cursor_pointer()
-                                .hover(|s| s.bg(hexa(0xf05d67, 0.20)))
+                                .hover(move |s| s.bg(logout_hover_bg))
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
                                     st_lo.update(cx, |s, cx| {

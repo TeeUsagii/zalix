@@ -27,9 +27,13 @@ use crate::app::{AppEvent, AppStore, chat_actions, social_actions, spawn_bg};
 use crate::i18n::{Lang, t};
 use crate::system::profiles::{self, MAX_PROFILES, ProfileMenuItem};
 use crate::system::tray::badge_label;
+use crate::system::window_state::NavRailPosition;
 use crate::ui::common::{count_badge, render_avatar};
 use crate::ui::icons::{IconKind, icon, icon_state};
 use crate::ui::theme::{GLASS_METRICS, GLASS_RADII, Palette, hex, hexa, palette};
+
+/// Chiều cao thanh Floating Dock khi đặt Navigation Rail ở dưới cùng.
+pub const BOTTOM_DOCK_HEIGHT: f32 = 54.0;
 
 /// 4 tab thanh điều hướng trái: Tin nhắn · Bạn bè · Thông báo · Thùng rác.
 #[allow(dead_code)]
@@ -69,6 +73,7 @@ fn rail_nav_btn(
     radius_px: f32,
     active: bool,
     studio: bool,
+    pos: NavRailPosition,
     badge: Option<String>,
     subtle_badge: bool,
     pal: Palette,
@@ -136,8 +141,8 @@ fn rail_nav_btn(
             on_click(window, cx);
         })
         .when(active && !studio, |d| {
-            d.child(
-                div()
+            let indicator = match pos {
+                NavRailPosition::Left => div()
                     .absolute()
                     .left(px(-1.0))
                     .top(px(11.0))
@@ -145,7 +150,24 @@ fn rail_nav_btn(
                     .h(px(16.0))
                     .rounded_full()
                     .bg(pal.accent),
-            )
+                NavRailPosition::Right => div()
+                    .absolute()
+                    .right(px(-1.0))
+                    .top(px(11.0))
+                    .w(px(3.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .bg(pal.accent),
+                NavRailPosition::Bottom => div()
+                    .absolute()
+                    .bottom(px(-1.0))
+                    .left(px(11.0))
+                    .w(px(16.0))
+                    .h(px(3.0))
+                    .rounded_full()
+                    .bg(pal.accent),
+            };
+            d.child(indicator)
         })
         .child(icon_state(kind, active, icon_size, icon_color));
 
@@ -188,6 +210,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
     let (
         lang,
         pal,
+        rail_pos,
         my_uid,
         avatar,
         me_name,
@@ -203,6 +226,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
     ) = {
         let s = store.read(cx);
         let pal = palette(&s.shell_settings.theme);
+        let rail_pos = s.shell_settings.nav_rail_position;
         let avatar = if s.me.avatar.is_empty() {
             s.qr_avatar.clone()
         } else {
@@ -225,6 +249,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         (
             s.lang(),
             pal,
+            rail_pos,
             s.my_uid.clone(),
             avatar,
             s.me.name.clone(),
@@ -254,7 +279,8 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         .id("rail-me")
         .relative()
         .size(px(38.0))
-        .mb(px(6.0))
+        .when(rail_pos == NavRailPosition::Bottom, |d| d.mr(px(4.0)))
+        .when(rail_pos != NavRailPosition::Bottom, |d| d.mb(px(6.0)))
         .rounded_full()
         .border_1()
         .border_color(me_ring)
@@ -312,6 +338,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         13.0,
         current_tab == 0 && !cloud_active,
         false,
+        rail_pos,
         format_badge(total_unread),
         false,
         pal,
@@ -358,6 +385,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         13.0,
         current_tab == 1,
         false,
+        rail_pos,
         None,
         false,
         pal,
@@ -383,6 +411,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         13.0,
         current_tab == 2,
         false,
+        rail_pos,
         format_badge(unseen_notifs),
         false,
         pal,
@@ -407,6 +436,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         13.0,
         current_tab == 4,
         false,
+        rail_pos,
         format_badge(trash_count),
         true,
         pal,
@@ -431,6 +461,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         13.0,
         cloud_active,
         false,
+        rail_pos,
         None,
         false,
         pal,
@@ -563,6 +594,45 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
     }
 
     let _ = rail_tab_label(current_tab, lang);
+
+    if rail_pos == NavRailPosition::Bottom {
+        return div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .id("main-rail")
+                    .h(px(BOTTOM_DOCK_HEIGHT))
+                    .px(px(12.0))
+                    .rounded(px(18.0))
+                    .bg(pal.island_bg)
+                    .border_1()
+                    .border_color(pal.specular_border)
+                    .shadow(pal.island_shadow())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(me_btn)
+                    .child(tab_chat)
+                    .child(tab_contacts)
+                    .child(tab_notifs)
+                    .child(tab_trash)
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(22.0))
+                            .mx(px(4.0))
+                            .rounded_full()
+                            .bg(pal.line_soft),
+                    )
+                    .child(btn_cloud)
+                    .child(btn_settings),
+            )
+            .into_any_element();
+    }
 
     div()
         .id("main-rail")
@@ -1027,8 +1097,13 @@ pub fn render_accounts_menu_section(
 }
 
 /// Popover menu Avatar trên Rail desktop (nổi ở tầng overlay gốc của `RootShell`).
-pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Option<AnyElement> {
-    let (open, lang, pal, my_uid, me_name, avatar) = {
+pub fn render_avatar_menu_popover(
+    store: &Entity<AppStore>,
+    top_offset: f32,
+    outer_pad: f32,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let (open, lang, pal, rail_pos, my_uid, me_name, avatar) = {
         let s = store.read(cx);
         if !s.avatar_menu_open || !s.logged_in {
             return None;
@@ -1042,6 +1117,7 @@ pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Opt
             s.avatar_menu_open,
             s.lang(),
             palette(&s.shell_settings.theme),
+            s.shell_settings.nav_rail_position,
             s.my_uid.clone(),
             s.me.name.clone(),
             avatar,
@@ -1089,11 +1165,6 @@ pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Opt
 
     let card = div()
         .id("rail-avatar-popover")
-        .absolute()
-        .left(px(
-            GLASS_METRICS.outer_pad + GLASS_METRICS.rail_width + GLASS_METRICS.island_gap,
-        ))
-        .top(px(GLASS_METRICS.outer_pad))
         .w(px(236.0))
         .p(px(6.0))
         .rounded(px(GLASS_RADII.popover))
@@ -1220,5 +1291,33 @@ pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Opt
                 ),
         );
 
-    Some(card.into_any_element())
+    match rail_pos {
+        NavRailPosition::Left => Some(
+            card.absolute()
+                .left(px(
+                    outer_pad + GLASS_METRICS.rail_width + GLASS_METRICS.island_gap,
+                ))
+                .top(px(top_offset + outer_pad))
+                .into_any_element(),
+        ),
+        NavRailPosition::Right => Some(
+            card.absolute()
+                .right(px(
+                    outer_pad + GLASS_METRICS.rail_width + GLASS_METRICS.island_gap,
+                ))
+                .top(px(top_offset + outer_pad))
+                .into_any_element(),
+        ),
+        NavRailPosition::Bottom => Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(outer_pad + BOTTOM_DOCK_HEIGHT + GLASS_METRICS.island_gap))
+                .flex()
+                .justify_center()
+                .child(card)
+                .into_any_element(),
+        ),
+    }
 }

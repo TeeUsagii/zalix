@@ -840,30 +840,62 @@ pub fn render_droplet_preview_stage(
     pal: Palette,
     on_toggle_state: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let geom = DropletGeom::from_settings(width, height, fullness_pct, 0.0);
-    let stage_h = 160.0f32;
+    let _ = fullness_pct;
+    let stage_h = 152.0f32;
     let sidebar_w = 56.0f32;
-    let cw = geom.canvas_width();
-    let ch = geom.canvas_height();
-    let drop_top = (stage_h * 0.5) - (DROPLET_PAD_Y + geom.height * 0.5);
-    let drop_base_rgb = if use_primary_dye {
-        pal.accent_rgb
+    let pill_w = (width as f32).clamp(18.0, 34.0);
+    let pill_h = (height as f32).clamp(56.0, 128.0);
+    let pill_top = (stage_h - pill_h) * 0.5;
+    let badge_col = if use_primary_dye {
+        pal.accent
     } else {
-        0xe11d48
+        pal.badge
     };
-    let canvas_el = build_droplet_canvas(geom, preview_unread, false, drop_base_rgb, pal);
-    let glyph_w = (geom.glyph_center_x() * 2.0).max(16.0);
-    let glyph_el: AnyElement = if preview_unread {
-        div()
-            .text_size(px(11.0))
-            .line_height(px(11.5))
-            .font_weight(FontWeight::BOLD)
-            .text_color(contrast_ink_for_rgb(drop_base_rgb))
-            .child("7")
-            .into_any_element()
+    let badge_ink = if use_primary_dye {
+        pal.accent_ink
     } else {
-        icon(IconKind::ChevronRight, 13.0, pal.accent_fg).into_any_element()
+        hex(0xffffff)
     };
+    let mut pill_el = div()
+        .relative()
+        .w(px(pill_w))
+        .h(px(pill_h))
+        .rounded_full()
+        .bg(pal.elevated_bg)
+        .border_1()
+        .border_color(if preview_unread {
+            badge_col.alpha(0.55)
+        } else {
+            pal.specular_elevated
+        })
+        .shadow(pal.card_shadow())
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(4.0));
+    if preview_unread {
+        pill_el = pill_el.child(
+            div()
+                .min_w(px(15.0))
+                .h(px(15.0))
+                .px(px(3.5))
+                .rounded_full()
+                .bg(badge_col)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(9.5))
+                .font_weight(FontWeight::BOLD)
+                .text_color(badge_ink)
+                .child("7"),
+        );
+    }
+    pill_el = pill_el.child(icon(
+        IconKind::ChevronRight,
+        12.0,
+        if preview_unread { pal.text } else { pal.text2 },
+    ));
 
     let cb = std::rc::Rc::new(on_toggle_state);
     let cb_u = cb.clone();
@@ -950,7 +982,7 @@ pub fn render_droplet_preview_stage(
         .relative()
         .flex_1()
         .h_full()
-        .bg(pal.chat_bg)
+        .bg(pal.interactive_bg)
         .overflow_hidden()
         .child(toggle_bar)
         .child(
@@ -960,14 +992,14 @@ pub fn render_droplet_preview_stage(
                 .right(px(9.0))
                 .text_size(px(10.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(pal.faint)
-                .child(format!("1:1 · {width}×{height}px · {fullness_pct}%")),
+                .text_color(pal.muted)
+                .child(format!("1:1 · {width}×{height}px")),
         );
 
     if preview_unread {
         let mut bbl = div()
             .absolute()
-            .left(px(geom.width + 14.0))
+            .left(px(pill_w + 18.0))
             .top(px((stage_h - 54.0) * 0.5 + 4.0))
             .w(px(222.0))
             .h(px(54.0))
@@ -1023,7 +1055,7 @@ pub fn render_droplet_preview_stage(
                             .truncate()
                             .child(t(
                                 lang,
-                                "Tin nhắn mới nổi cạnh giọt…",
+                                "Tin nhắn mới nổi cạnh nút…",
                                 "Floating message preview…",
                             )),
                     ),
@@ -1061,32 +1093,18 @@ pub fn render_droplet_preview_stage(
 
     let droplet_overlay = div()
         .absolute()
-        .left(px(sidebar_w))
-        .top(px(drop_top))
-        .w(px(cw))
-        .h(px(ch))
-        .child(canvas_el)
-        .child(
-            div()
-                .absolute()
-                .left(px(0.0))
-                .top(px(0.0))
-                .w(px(glyph_w))
-                .h(px(ch))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glyph_el),
-        );
+        .left(px(sidebar_w + 6.0))
+        .top(px(pill_top))
+        .child(pill_el);
 
     div()
         .id("scfg-droplet-preview-stage")
         .relative()
         .w_full()
         .h(px(stage_h))
-        .rounded(px(11.0))
+        .rounded(px(12.0))
         .border_1()
-        .border_color(pal.border)
+        .border_color(pal.specular_border)
         .overflow_hidden()
         .flex()
         .flex_row()

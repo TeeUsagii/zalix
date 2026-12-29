@@ -1826,7 +1826,23 @@ impl Render for RootShell {
         let call_bar = call::render_call_bar(&self.store, window, cx);
 
         let has_call_bar = call_bar.is_some();
-        let stage_h_f32 = (vh as f32 - if needs_csd { 34.0 } else { 0.0 } - if has_call_bar { 44.0 } else { 0.0 }).max(320.0);
+        let rail_pos = self.store.read(cx).shell_settings.nav_rail_position;
+        let is_rail_left = !is_mobile
+            && rail_pos == crate::system::window_state::NavRailPosition::Left;
+        let is_rail_right = !is_mobile
+            && rail_pos == crate::system::window_state::NavRailPosition::Right;
+        let is_rail_bottom = !is_mobile
+            && rail_pos == crate::system::window_state::NavRailPosition::Bottom;
+        let bottom_dock_reserve = if is_rail_bottom {
+            rail::BOTTOM_DOCK_HEIGHT + theme::GLASS_METRICS.island_gap
+        } else {
+            0.0
+        };
+        let stage_h_f32 = (vh as f32
+            - if needs_csd { 34.0 } else { 0.0 }
+            - if has_call_bar { 44.0 } else { 0.0 }
+            - bottom_dock_reserve)
+            .max(320.0);
         self.last_stage_h = stage_h_f32;
         let effective_collapsed = is_compact || desktop_sidebar_collapsed;
         if !effective_collapsed && self.floating_slide_progress > 0.002 {
@@ -1921,7 +1937,11 @@ impl Render for RootShell {
         };
         let rail_w = theme::GLASS_METRICS.rail_width;
         let sb_w = sidebar::compute_sidebar_width(is_compact, eff_vw);
-        let nav_panel_w = rail_w + island_gap + sb_w;
+        let nav_panel_w = if is_rail_left {
+            rail_w + island_gap + sb_w
+        } else {
+            sb_w
+        };
         let dock_p = self.dock_slide_progress.clamp(0.0, 1.0);
         let float_p = self.floating_slide_progress.clamp(0.0, 1.0);
         let show_docked_nav = dock_p > 0.002 && !is_mobile;
@@ -1937,7 +1957,15 @@ impl Render for RootShell {
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
-            .when(!is_mobile, |d| d.p(px(outer_pad)).gap(px(island_gap)))
+            .when(!is_mobile && !is_rail_bottom, |d| {
+                d.p(px(outer_pad)).gap(px(island_gap))
+            })
+            .when(is_rail_bottom, |d| {
+                d.pt(px(outer_pad))
+                    .px(px(outer_pad))
+                    .pb(px(0.0))
+                    .gap(px(island_gap))
+            })
             .overflow_hidden();
 
         if show_docked_nav {
@@ -1989,7 +2017,9 @@ impl Render for RootShell {
                         .flex()
                         .flex_row()
                         .gap(px(island_gap))
-                        .child(rail::render_rail(&self.store, window, cx))
+                        .when(is_rail_left, |d| {
+                            d.child(rail::render_rail(&self.store, window, cx))
+                        })
                         .child(self.sidebar.clone()),
                 );
             body = body.child(nav_docked);
@@ -2216,6 +2246,9 @@ impl Render for RootShell {
         } else {
             body = body.child(main_stage);
         }
+        if is_rail_right {
+            body = body.child(rail::render_rail(&self.store, window, cx));
+        }
 
         // --- Lớp nổi thống nhất cho chế độ ẩn/mở Sidebar + Rail & Giọt nước Back trên mobile ---
         if !is_mobile || mobile_chat_open {
@@ -2275,7 +2308,8 @@ impl Render for RootShell {
                     .w(px(drawer_total_w))
                     .h_full()
                     .pl(px(outer_pad))
-                    .py(px(outer_pad))
+                    .pt(px(outer_pad))
+                    .pb(px(if is_rail_bottom { 0.0 } else { outer_pad }))
                     .flex()
                     .flex_row()
                     .gap(px(island_gap))
@@ -2333,7 +2367,9 @@ impl Render for RootShell {
                         spread_radius: px(0.0),
                         inset: false,
                     }])
-                    .child(rail::render_rail(&self.store, window, cx))
+                    .when(is_rail_left, |d| {
+                        d.child(rail::render_rail(&self.store, window, cx))
+                    })
                     .child(self.sidebar.clone());
 
                 body = body.child(scrim).child(drawer);
@@ -2657,6 +2693,17 @@ impl Render for RootShell {
         }
 
         root = root.child(body);
+        if is_rail_bottom {
+            root = root.child(
+                div()
+                    .w_full()
+                    .px(px(outer_pad))
+                    .pt(px(island_gap))
+                    .pb(px(outer_pad))
+                    .flex_shrink_0()
+                    .child(rail::render_rail(&self.store, window, cx)),
+            );
+        }
 
         // --- Tab nổi cuộc gọi đang diễn ra neo mép phải khung chat (hover bung chi tiết, kéo lên/xuống) ---
         root = root.child(self.call_pill.clone());
@@ -2713,8 +2760,10 @@ impl Render for RootShell {
                 + 92.0;
             let left_px = if is_mobile {
                 10.0
-            } else {
+            } else if is_rail_left {
                 outer_pad + rail_w + island_gap + 10.0
+            } else {
+                outer_pad + 10.0
             };
             if sidebar_visible {
                 if let Some(ov) = sidebar::render_side_filter_overlay(
@@ -2773,7 +2822,11 @@ impl Render for RootShell {
             if let Some(m) = menu::render_quick_react_bar(&self.store, window, cx) {
                 root = root.child(gpui::deferred(m).with_priority(65));
             }
-            if let Some(m) = rail::render_avatar_menu_popover(&self.store, cx) {
+            let top_bar_h = (if needs_csd { 34.0 } else { 0.0 })
+                + (if has_call_bar { 42.0 } else { 0.0 });
+            if let Some(m) =
+                rail::render_avatar_menu_popover(&self.store, top_bar_h, outer_pad, cx)
+            {
                 root = root.child(gpui::deferred(m).with_priority(65));
             }
         }

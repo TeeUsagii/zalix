@@ -1891,9 +1891,9 @@ impl SettingsModalView {
         let st_t_8 = self.store.clone();
         let st_reset = self.store.clone();
 
-        let is_preset_std = cur_w == 20 && cur_h == 84 && cur_full == 35;
-        let is_preset_med = cur_w == 26 && cur_h == 96 && cur_full == 64;
-        let is_preset_big = cur_w == 32 && cur_h == 116 && cur_full == 80;
+        let is_preset_std = cur_w == 20 && cur_h == 84;
+        let is_preset_med = cur_w == 26 && cur_h == 96;
+        let is_preset_big = cur_w == 32 && cur_h == 116;
 
         let stepper_row = |id_prefix: &'static str,
                            label: &'static str,
@@ -2007,19 +2007,17 @@ impl SettingsModalView {
         let st_w_inc = self.store.clone();
         let st_h_dec = self.store.clone();
         let st_h_inc = self.store.clone();
-        let st_f_dec = self.store.clone();
-        let st_f_inc = self.store.clone();
 
         let card = div()
             .id("sidebar-config-popup-card")
             .w(px(456.0))
             .max_w(px(480.0))
             .max_h(px((modal_h - 24.0).clamp(320.0, 660.0)))
-            .rounded(px(15.0))
-            .bg(pal.glass)
+            .rounded(px(GLASS_RADII.popover))
+            .bg(pal.elevated_bg)
             .border_1()
-            .border_color(pal.border_strong)
-            .shadow_lg()
+            .border_color(pal.specular_elevated)
+            .shadow(pal.elevated_shadow())
             .overflow_hidden()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2143,7 +2141,7 @@ impl SettingsModalView {
                                     .child(seg_btn(
                                         "scfg-mode-click",
                                         None,
-                                        t(lang, "Bấm giọt", "Click"),
+                                        t(lang, "Bấm nút", "Click"),
                                         cur_mode != "hover",
                                         pal,
                                         move |window, cx| {
@@ -2172,15 +2170,13 @@ impl SettingsModalView {
                                     )),
                             ),
                     )
-                    // 2. Kích thước & dáng giọt nước
+                    // 2. Kích thước nút Vertical Pill
                     .child(
                         div()
                             .w_full()
-                            .p(px(11.0))
-                            .rounded(px(11.0))
-                            .bg(pal.surface)
-                            .border_1()
-                            .border_color(pal.border)
+                            .p(px(12.0))
+                            .rounded(px(12.0))
+                            .bg(pal.interactive_bg)
                             .flex()
                             .flex_col()
                             .gap(px(9.0))
@@ -2192,148 +2188,76 @@ impl SettingsModalView {
                                     .gap(px(6.0))
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
+                                            .text_size(px(12.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.text)
-                                            .child(t(lang, "Hình dáng giọt nước", "Droplet shape")),
+                                            .child(t(lang, "Kích thước nút", "Button size")),
                                     )
                                     .child(
                                         div()
+                                            .w(px(186.0))
+                                            .p(px(3.0))
+                                            .rounded(px(9.0))
+                                            .bg(pill_bg)
+                                            .border_1()
+                                            .border_color(pal.specular_border)
                                             .flex()
                                             .items_center()
-                                            .gap(px(4.0))
-                                            .child(
-                                                div()
-                                                    .id("scfg-pre-std")
-                                                    .px(px(7.0))
-                                                    .py(px(3.0))
-                                                    .rounded(px(6.0))
-                                                    .bg(if is_preset_std {
-                                                        pal.accent_soft
-                                                    } else {
-                                                        pal.surface2
-                                                    })
-                                                    .border_1()
-                                                    .border_color(if is_preset_std {
-                                                        pal.accent_border
-                                                    } else {
-                                                        pal.border
-                                                    })
-                                                    .text_size(px(11.0))
-                                                    .font_weight(if is_preset_std {
-                                                        FontWeight::SEMIBOLD
-                                                    } else {
-                                                        FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if is_preset_std {
-                                                        pal.accent_fg
-                                                    } else {
-                                                        pal.text2
-                                                    })
-                                                    .cursor_pointer()
-                                                    .on_click(move |_, window, cx| {
-                                                        cx.stop_propagation();
-                                                        apply_shell_patch(
-                                                            &st_p_std,
-                                                            json!({
-                                                                "sidebar_droplet_width": 20,
-                                                                "sidebar_droplet_height": 84,
-                                                                "sidebar_droplet_fullness": 35
-                                                            }),
-                                                            Some(window),
-                                                            cx,
-                                                        );
-                                                    })
-                                                    .child(t(lang, "Chuẩn", "Default")),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("scfg-pre-med")
-                                                    .px(px(7.0))
-                                                    .py(px(3.0))
-                                                    .rounded(px(6.0))
-                                                    .bg(if is_preset_med {
-                                                        pal.accent_soft
-                                                    } else {
-                                                        pal.surface2
-                                                    })
-                                                    .border_1()
-                                                    .border_color(if is_preset_med {
-                                                        pal.accent_border
-                                                    } else {
-                                                        pal.border
-                                                    })
-                                                    .text_size(px(11.0))
-                                                    .font_weight(if is_preset_med {
-                                                        FontWeight::SEMIBOLD
-                                                    } else {
-                                                        FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if is_preset_med {
-                                                        pal.accent_fg
-                                                    } else {
-                                                        pal.text2
-                                                    })
-                                                    .cursor_pointer()
-                                                    .on_click(move |_, window, cx| {
-                                                        cx.stop_propagation();
-                                                        apply_shell_patch(
-                                                            &st_p_med,
-                                                            json!({
-                                                                "sidebar_droplet_width": 26,
-                                                                "sidebar_droplet_height": 96,
-                                                                "sidebar_droplet_fullness": 64
-                                                            }),
-                                                            Some(window),
-                                                            cx,
-                                                        );
-                                                    })
-                                                    .child(t(lang, "Vừa", "Medium")),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("scfg-pre-big")
-                                                    .px(px(7.0))
-                                                    .py(px(3.0))
-                                                    .rounded(px(6.0))
-                                                    .bg(if is_preset_big {
-                                                        pal.accent_soft
-                                                    } else {
-                                                        pal.surface2
-                                                    })
-                                                    .border_1()
-                                                    .border_color(if is_preset_big {
-                                                        pal.accent_border
-                                                    } else {
-                                                        pal.border
-                                                    })
-                                                    .text_size(px(11.0))
-                                                    .font_weight(if is_preset_big {
-                                                        FontWeight::SEMIBOLD
-                                                    } else {
-                                                        FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if is_preset_big {
-                                                        pal.accent_fg
-                                                    } else {
-                                                        pal.text2
-                                                    })
-                                                    .cursor_pointer()
-                                                    .on_click(move |_, window, cx| {
-                                                        cx.stop_propagation();
-                                                        apply_shell_patch(
-                                                            &st_p_big,
-                                                            json!({
-                                                                "sidebar_droplet_width": 32,
-                                                                "sidebar_droplet_height": 116,
-                                                                "sidebar_droplet_fullness": 80
-                                                            }),
-                                                            Some(window),
-                                                            cx,
-                                                        );
-                                                    })
-                                                    .child(t(lang, "Bầu lớn", "Plump")),
-                                            ),
+                                            .gap(px(3.0))
+                                            .child(seg_btn(
+                                                "scfg-pre-std",
+                                                None,
+                                                t(lang, "Gọn", "Compact"),
+                                                is_preset_std,
+                                                pal,
+                                                move |window, cx| {
+                                                    apply_shell_patch(
+                                                        &st_p_std,
+                                                        json!({
+                                                            "sidebar_droplet_width": 20,
+                                                            "sidebar_droplet_height": 84
+                                                        }),
+                                                        Some(window),
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
+                                            .child(seg_btn(
+                                                "scfg-pre-med",
+                                                None,
+                                                t(lang, "Vừa", "Medium"),
+                                                is_preset_med,
+                                                pal,
+                                                move |window, cx| {
+                                                    apply_shell_patch(
+                                                        &st_p_med,
+                                                        json!({
+                                                            "sidebar_droplet_width": 26,
+                                                            "sidebar_droplet_height": 96
+                                                        }),
+                                                        Some(window),
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
+                                            .child(seg_btn(
+                                                "scfg-pre-big",
+                                                None,
+                                                t(lang, "Lớn", "Large"),
+                                                is_preset_big,
+                                                pal,
+                                                move |window, cx| {
+                                                    apply_shell_patch(
+                                                        &st_p_big,
+                                                        json!({
+                                                            "sidebar_droplet_width": 32,
+                                                            "sidebar_droplet_height": 116
+                                                        }),
+                                                        Some(window),
+                                                        cx,
+                                                    );
+                                                },
+                                            )),
                                     ),
                             )
                             .child(stepper_row(
@@ -2383,33 +2307,9 @@ impl SettingsModalView {
                                         cx,
                                     );
                                 }),
-                            ))
-                            .child(stepper_row(
-                                "scfg-full",
-                                t(lang, "Độ bầu", "Roundness"),
-                                format!("{cur_full}%"),
-                                (cur_full as f32 - 30.0) / (92.0 - 30.0),
-                                cur_full > 30,
-                                cur_full < 92,
-                                Box::new(move |window, cx| {
-                                    apply_shell_patch(
-                                        &st_f_dec,
-                                        json!({ "sidebar_droplet_fullness": cur_full.saturating_sub(5).max(30) }),
-                                        Some(window),
-                                        cx,
-                                    );
-                                }),
-                                Box::new(move |window, cx| {
-                                    apply_shell_patch(
-                                        &st_f_inc,
-                                        json!({ "sidebar_droplet_fullness": (cur_full + 5).min(92) }),
-                                        Some(window),
-                                        cx,
-                                    );
-                                }),
                             )),
                     )
-                    // 3. Màu giọt khi có tin chưa đọc
+                    // 3. Màu báo tin mới
                     .child(
                         div()
                             .w_full()
@@ -2422,7 +2322,7 @@ impl SettingsModalView {
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.text)
-                                    .child(t(lang, "Màu giọt chưa đọc", "Unread droplet")),
+                                    .child(t(lang, "Màu báo tin mới", "Unread indicator")),
                             )
                             .child(
                                 div()
@@ -2431,7 +2331,7 @@ impl SettingsModalView {
                                     .rounded(px(9.0))
                                     .bg(pill_bg)
                                     .border_1()
-                                    .border_color(pal.border)
+                                    .border_color(pal.specular_border)
                                     .flex()
                                     .items_center()
                                     .gap(px(3.0))
@@ -2440,23 +2340,36 @@ impl SettingsModalView {
                                             .id("scfg-col-red")
                                             .flex_1()
                                             .h(px(26.0))
+                                            .px(px(6.0))
                                             .rounded(px(6.5))
                                             .bg(if cur_drop_col != "primary" {
-                                                hex(0xe11d48)
+                                                pal.interactive_active
+                                            } else {
+                                                gpui::transparent_black()
+                                            })
+                                            .border_1()
+                                            .border_color(if cur_drop_col != "primary" {
+                                                pal.specular_elevated
                                             } else {
                                                 gpui::transparent_black()
                                             })
                                             .flex()
                                             .items_center()
                                             .justify_center()
+                                            .gap(px(5.0))
                                             .text_size(px(11.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(if cur_drop_col != "primary" {
-                                                hex(0xffffff)
+                                            .font_weight(if cur_drop_col != "primary" {
+                                                FontWeight::SEMIBOLD
                                             } else {
-                                                pal.muted
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_color(if cur_drop_col != "primary" {
+                                                pal.text
+                                            } else {
+                                                pal.text2
                                             })
                                             .cursor_pointer()
+                                            .hover(move |s| s.bg(pal.interactive_hover))
                                             .on_click(move |_, window, cx| {
                                                 cx.stop_propagation();
                                                 apply_shell_patch(
@@ -2466,6 +2379,13 @@ impl SettingsModalView {
                                                     cx,
                                                 );
                                             })
+                                            .child(
+                                                div()
+                                                    .size(px(7.0))
+                                                    .rounded_full()
+                                                    .bg(pal.badge)
+                                                    .flex_shrink_0(),
+                                            )
                                             .child(t(lang, "Đỏ nổi bật", "Vibrant Red")),
                                     )
                                     .child(
@@ -2473,23 +2393,36 @@ impl SettingsModalView {
                                             .id("scfg-col-primary")
                                             .flex_1()
                                             .h(px(26.0))
+                                            .px(px(6.0))
                                             .rounded(px(6.5))
                                             .bg(if cur_drop_col == "primary" {
-                                                pal.accent
+                                                pal.interactive_active
+                                            } else {
+                                                gpui::transparent_black()
+                                            })
+                                            .border_1()
+                                            .border_color(if cur_drop_col == "primary" {
+                                                pal.specular_elevated
                                             } else {
                                                 gpui::transparent_black()
                                             })
                                             .flex()
                                             .items_center()
                                             .justify_center()
+                                            .gap(px(5.0))
                                             .text_size(px(11.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(if cur_drop_col == "primary" {
-                                                pal.accent_ink
+                                            .font_weight(if cur_drop_col == "primary" {
+                                                FontWeight::SEMIBOLD
                                             } else {
-                                                pal.muted
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_color(if cur_drop_col == "primary" {
+                                                pal.text
+                                            } else {
+                                                pal.text2
                                             })
                                             .cursor_pointer()
+                                            .hover(move |s| s.bg(pal.interactive_hover))
                                             .on_click(move |_, window, cx| {
                                                 cx.stop_propagation();
                                                 apply_shell_patch(
@@ -2499,7 +2432,14 @@ impl SettingsModalView {
                                                     cx,
                                                 );
                                             })
-                                            .child(t(lang, "Theo Primary", "Primary")),
+                                            .child(
+                                                div()
+                                                    .size(px(7.0))
+                                                    .rounded_full()
+                                                    .bg(pal.accent)
+                                                    .flex_shrink_0(),
+                                            )
+                                            .child(t(lang, "Theo màu chủ đạo", "Accent")),
                                     ),
                             ),
                     )
@@ -2641,11 +2581,11 @@ impl SettingsModalView {
                                 let shortcut = "Ctrl+B";
                                 if lang.is_en() {
                                     format!(
-                                        "Tip: Press {shortcut} to toggle; drag the droplet vertically along the left edge to reposition."
+                                        "Tip: Press {shortcut} to toggle; drag the button vertically along the left edge to reposition."
                                     )
                                 } else {
                                     format!(
-                                        "Mẹo: Dùng {shortcut} để ẩn/mở nhanh; giữ kéo giọt nước lên xuống dọc viền trái để đổi vị trí."
+                                        "Mẹo: Dùng {shortcut} để ẩn/mở nhanh; giữ kéo nút lên xuống dọc viền trái để đổi vị trí."
                                     )
                                 }
                             }),
@@ -2665,17 +2605,17 @@ impl SettingsModalView {
                     .child(
                         div()
                             .id("scfg-reset-default")
-                            .px(px(10.0))
-                            .py(px(5.5))
-                            .rounded(px(8.0))
-                            .bg(pal.surface2)
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(px(9.0))
+                            .bg(pal.interactive_bg)
                             .border_1()
-                            .border_color(pal.border)
+                            .border_color(pal.specular_border)
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text2)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface3))
+                            .hover(move |s| s.bg(pal.interactive_hover))
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 apply_shell_patch(
@@ -2701,13 +2641,15 @@ impl SettingsModalView {
                             .id("scfg-done-btn")
                             .px(px(16.0))
                             .py(px(6.0))
-                            .rounded(px(8.0))
-                            .bg(pal.accent)
+                            .rounded(px(9.0))
+                            .bg(pal.interactive_active)
+                            .border_1()
+                            .border_color(pal.specular_elevated)
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.accent_ink)
+                            .text_color(pal.text)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.accent2))
+                            .hover(move |s| s.bg(pal.interactive_hover))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 view_close_done.update(cx, |this, cx| {
@@ -2764,6 +2706,10 @@ impl SettingsModalView {
         let st_th_sys = self.store.clone();
         let st_glass_blur = self.store.clone();
         let cur_glass_blur = cfg.glass_blur;
+        let cur_rail_pos = cfg.nav_rail_position;
+        let st_rail_left = self.store.clone();
+        let st_rail_right = self.store.clone();
+        let st_rail_bottom = self.store.clone();
         let cur_oled_dark = cfg.oled_dark;
         let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
@@ -2909,6 +2855,61 @@ impl SettingsModalView {
                 move |next, window, cx| {
                     apply_shell_patch(&st_glass_blur, json!({ "glass_blur": next }), Some(window), cx);
                 },
+            ))
+            // 2c. Vị trí thanh điều hướng (Trái / Phải / Dưới cùng)
+            .child(grouped_seg_row(
+                IconKind::Sliders,
+                t(lang, "Vị trí thanh điều hướng", "Navigation rail position"),
+                true,
+                pal,
+                None,
+                vec![
+                    seg_btn(
+                        "set-rail-left",
+                        None,
+                        t(lang, "Trái", "Left"),
+                        cur_rail_pos == crate::system::window_state::NavRailPosition::Left,
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_rail_left,
+                                json!({ "nav_rail_position": "left" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                    seg_btn(
+                        "set-rail-right",
+                        None,
+                        t(lang, "Phải", "Right"),
+                        cur_rail_pos == crate::system::window_state::NavRailPosition::Right,
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_rail_right,
+                                json!({ "nav_rail_position": "right" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                    seg_btn(
+                        "set-rail-bottom",
+                        None,
+                        t(lang, "Dưới cùng", "Bottom"),
+                        cur_rail_pos == crate::system::window_state::NavRailPosition::Bottom,
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_rail_bottom,
+                                json!({ "nav_rail_position": "bottom" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                ],
             ))
             // 3. Hình nền chung: 1 hàng chọn nhanh (Mặc định gạch chéo + 5 mẫu SVG) + nút Chi tiết
             .child({

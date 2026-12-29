@@ -2093,6 +2093,9 @@ pub fn render_message_row(
 
             let r_big = px(GLASS_RADII.bubble);
             let r_tight = px(GLASS_RADII.bubble_grouped);
+            let is_standalone_card = is_rich_card || is_recalled || is_flashing;
+            let eff_first = *first_of_group || *show_avatar || is_standalone_card;
+            let eff_last = *last_of_group || is_standalone_card;
             let mut bubble_box = div()
                 .id(ElementId::Name(SharedString::from(format!("msg-bub-{idx}"))))
                 .relative()
@@ -2105,7 +2108,7 @@ pub fn render_message_row(
 
             if is_media_only {
                 bubble_box = bubble_box
-                    .rounded(px(14.0))
+                    .rounded(r_big)
                     .overflow_hidden()
                     .border_1()
                     .border_color(bubble_border);
@@ -2113,9 +2116,9 @@ pub fn render_message_row(
                     bubble_box = bubble_box.border_2().shadow_md();
                 }
             } else if is_has_media {
-                // Ảnh/Album kèm chú thích: ảnh tràn sát mép trên/trái/phải trong cùng card bo 14px như chat.zalo.me.
+                // Ảnh/Album kèm chú thích: ảnh tràn sát mép trên/trái/phải trong cùng card bo đồng tâm.
                 bubble_box = bubble_box
-                    .rounded(px(14.0))
+                    .rounded(r_big)
                     .overflow_hidden()
                     .border_1()
                     .border_color(bubble_border);
@@ -2129,22 +2132,22 @@ pub fn render_message_row(
                     .pb(px(6.0))
                     .border_1()
                     .border_color(bubble_border)
-                    .rounded_tl(if !*mine && !*first_of_group && !is_flashing {
+                    .rounded_tl(if !*mine && !eff_first {
                         r_tight
                     } else {
                         r_big
                     })
-                    .rounded_bl(if !*mine && !*last_of_group && !is_flashing {
+                    .rounded_bl(if !*mine && !eff_last {
                         r_tight
                     } else {
                         r_big
                     })
-                    .rounded_tr(if *mine && !*first_of_group && !is_flashing {
+                    .rounded_tr(if *mine && !eff_first {
                         r_tight
                     } else {
                         r_big
                     })
-                    .rounded_br(if *mine && !*last_of_group && !is_flashing {
+                    .rounded_br(if *mine && !eff_last {
                         r_tight
                     } else {
                         r_big
@@ -2192,8 +2195,15 @@ pub fn render_message_row(
 
             if !is_masked_hidden {
                 if let Some(q) = quote {
-                    bubble_box =
-                        bubble_box.child(render_quote_block(store, q, inner_text_max_w, pal, lang, cx));
+                    bubble_box = bubble_box.child(render_quote_block(
+                        store,
+                        q,
+                        msg.mine,
+                        inner_text_max_w,
+                        pal,
+                        lang,
+                        cx,
+                    ));
                 }
             }
             bubble_box = bubble_box.child(body_el);
@@ -2502,8 +2512,8 @@ pub fn render_message_row(
                     bubble_anchor = bubble_anchor.child(
                         div()
                             .w_full()
-                            .mt(px(-9.0))
-                            .px(px(6.0))
+                            .mt(px(3.0))
+                            .px(px(4.0))
                             .flex()
                             .items_center()
                             .justify_end()
@@ -2534,9 +2544,9 @@ pub fn render_message_row(
                         .size_full(),
                     );
                     if !rx_clipped {
-                        // Giữ nguyên vị trí thả tim góc dưới-phải quen thuộc (`bottom: -8px`, `right: 6px`),
-                        // bọc `gpui::deferred(...).with_priority(8)` để nút luôn vẽ đè sắc nét lên trên
-                        // bong bóng tiếp theo (không bị cắt nửa trên/dưới) và giữ hover ổn định khi rê xuống.
+                        // Đặt nút thả tim gọn ngay dưới mép dưới-phải ngoài bong bóng (`bottom: -20px`)
+                        // để không bao giờ che mất timestamp, bọc `gpui::deferred(...).with_priority(8)`
+                        // để vẽ sắc nét và giữ hover ổn định khi rê chuột xuống.
                         let st_rx_hov = store.clone();
                         bubble_anchor = bubble_anchor.child(
                             gpui::deferred(
@@ -2544,7 +2554,7 @@ pub fn render_message_row(
                                     .id(ElementId::Name(SharedString::from(format!("rx-defer-{idx}"))))
                                     .absolute()
                                     .right(px(6.0))
-                                    .bottom(px(-8.0))
+                                    .bottom(px(-20.0))
                                     .flex()
                                     .items_center()
                                     .justify_end()
@@ -3079,6 +3089,7 @@ fn resolve_quote_owner_name(s: &AppStore, raw_owner: &str, raw_owner_id: &str, l
 fn render_quote_block(
     store: &Entity<AppStore>,
     q: QuoteInfo,
+    is_mine: bool,
     max_quote_w: f32,
     pal: Palette,
     lang: Lang,
@@ -3089,7 +3100,7 @@ fn render_quote_block(
     let preview: String = if q.msg.trim().is_empty() {
         t(lang, "[Tin nhắn]", "[Message]").to_string()
     } else {
-        q.msg.chars().take(120).collect()
+        q.msg.chars().take(110).collect()
     };
     let st = store.clone();
     let seed = hash_u64(&format!("{}-{}-{}", q.msg_id, q.cli_id, q.ts));
@@ -3099,21 +3110,40 @@ fn render_quote_block(
     let q_thumb = q.thumb;
     let q_ts = q.ts;
 
+    let (quote_bg, quote_hover_bg) = if is_mine {
+        if pal.is_dark {
+            (hexa(0x000000, 0.20), hexa(0x000000, 0.28))
+        } else {
+            (hexa(0x0f172a, 0.06), hexa(0x0f172a, 0.10))
+        }
+    } else {
+        (pal.interactive_bg, pal.interactive_hover)
+    };
+
     let text_col = div()
         .flex_1()
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(1.5))
+        .gap(px(2.0))
         .child(
             div()
                 .w_full()
                 .min_w(px(0.0))
-                .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(pal.accent_fg)
-                .truncate()
-                .child(owner_display),
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .child(icon(IconKind::Reply, 12.0, pal.text2))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text)
+                        .truncate()
+                        .child(owner_display),
+                ),
         )
         .child(
             div()
@@ -3126,7 +3156,7 @@ fn render_quote_block(
                     store,
                     &preview,
                     12.0,
-                    pal.muted,
+                    pal.text2,
                     FontWeight::NORMAL,
                     cx,
                 )),
@@ -3139,25 +3169,12 @@ fn render_quote_block(
         .min_w(px(0.0))
         .overflow_hidden()
         .mb(px(6.0))
-        .pl(px(8.0))
-        .pr(px(8.0))
-        .py(px(5.0))
-        .rounded(px(8.0))
-        .bg(if pal.is_dark {
-            hexa(0x000000, 0.24)
-        } else {
-            hexa(0x0f172a, 0.05)
-        })
-        .border_l_2()
-        .border_color(pal.accent)
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(10.0))
+        .bg(quote_bg)
         .cursor_pointer()
-        .hover(move |s| {
-            s.bg(if pal.is_dark {
-                hexa(0x000000, 0.36)
-            } else {
-                hexa(0x0f172a, 0.09)
-            })
-        })
+        .hover(move |s| s.bg(quote_hover_bg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
@@ -3765,10 +3782,10 @@ fn render_media_bubble(
     let st = store.clone();
     let click_item = LightboxItem::media(full_url.clone(), thumb_url.clone(), is_video);
 
-    // Áp bo góc trực tiếp lên texture `img` (GPUI `overflow_hidden` chỉ cắt khung chữ nhật):
-    // ảnh lẻ không caption bo đủ 4 góc 13px; ảnh có caption bên dưới bo 2 góc trên 13px ăn khớp viền bong bóng 14px.
-    let r_top = px(13.0);
-    let r_bot = if has_caption { px(0.0) } else { px(13.0) };
+    // Áp bo góc đồng tâm trực tiếp lên texture `img` (outer `GLASS_RADII.bubble` - 1px border):
+    let inner_media_r = (GLASS_RADII.bubble - 1.0).max(8.0);
+    let r_top = px(inner_media_r);
+    let r_bot = if has_caption { px(0.0) } else { px(inner_media_r) };
 
     let img_body: AnyElement = if let Some(arc_img) = loaded_img {
         if is_gif && !is_video && arc_img.frame_count() > 1 {

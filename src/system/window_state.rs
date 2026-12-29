@@ -338,6 +338,36 @@ impl Default for HotkeyPrefs {
     }
 }
 
+/// Vị trí thanh điều hướng (Navigation Rail): Trái (mặc định), Phải hoặc Dưới cùng (Floating Dock).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NavRailPosition {
+    #[default]
+    Left,
+    Right,
+    Bottom,
+}
+
+impl NavRailPosition {
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "bottom" => Some(Self::Bottom),
+            _ => None,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
 /// Tuỳ chọn shell + Thiết lập Zalux — file `shell-settings.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -349,6 +379,9 @@ pub struct ShellSettings {
     /// Bật hiệu ứng kính mờ / nền cửa sổ trong suốt (Window Blur / Vibrancy).
     #[serde(default = "default_true")]
     pub glass_blur: bool,
+    /// Vị trí thanh điều hướng chính (`left` | `right` | `bottom`).
+    #[serde(default)]
+    pub nav_rail_position: NavRailPosition,
     /// Ngôn ngữ hiển thị: `"vi"` | `"en"`.
     pub lang: String,
     /// Tỷ lệ hiển thị toàn bộ giao diện (%).
@@ -469,6 +502,7 @@ impl Default for ShellSettings {
             theme: "dark".into(),
             oled_dark: false,
             glass_blur: true,
+            nav_rail_position: NavRailPosition::Left,
             lang: "vi".into(),
             ui_zoom: Self::DEFAULT_ZOOM,
             font_family: "system".into(),
@@ -607,6 +641,11 @@ impl ShellSettings {
                         if matches!(s, "dark" | "light" | "system") {
                             out.theme = s.to_string();
                         }
+                    }
+                }
+                "nav_rail_position" => {
+                    if let Some(pos) = v.as_str().and_then(NavRailPosition::from_str_lossy) {
+                        out.nav_rail_position = pos;
                     }
                 }
                 "lang" => {
@@ -1595,6 +1634,7 @@ mod tests {
             theme: "light".into(),
             oled_dark: false,
             glass_blur: true,
+            nav_rail_position: NavRailPosition::Bottom,
             lang: "en".into(),
             ui_zoom: 135,
             font_family: "inter".into(),
@@ -1653,7 +1693,8 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 46);
+        assert_eq!(obj.len(), 47);
+        assert_eq!(v["nav_rail_position"], "bottom");
         // 5 trường mới (S5) serialize/deserialize chuẩn.
         assert_eq!(v["screenshot_default_send"], false);
         assert_eq!(v["screenshot_show_loupe"], false);
