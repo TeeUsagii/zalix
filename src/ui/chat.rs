@@ -42,7 +42,7 @@ use crate::ui::common::{
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::rich::{ensure_greeting_stickers, extract_first_url};
 use crate::ui::rows::{Row, build_rows};
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette};
 
 #[allow(unused_imports)]
 pub use crate::ui::bubbles::recalled_orig_text;
@@ -1361,7 +1361,7 @@ impl ChatPaneView {
             .flex_1()
             .min_h(px(0.0))
             .w_full()
-            .bg(pal.chat_bg)
+            .bg(gpui::transparent_black())
             .overflow_hidden()
             .children(
                 self.store
@@ -1372,15 +1372,13 @@ impl ChatPaneView {
             )
             .child(stream_stage)
             .when_some(pinned_bar, |el, bar| {
-                // Thanh ghim nổi tuyệt đối trên mép trên khung nền (nền nằm sau thanh ghim),
-                // KHÔNG chiếm chiều cao luồng nên khung chat không bị thu nhỏ/giật độ cao
-                // mỗi khi có hoặc gỡ tin ghim.
+                // Thanh ghim nổi dạng glass pill trên mép trên khung nền (không dính mép, không đẩy layout).
                 el.child(
                     div()
                         .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
+                        .top(px(6.0))
+                        .left(px(12.0))
+                        .right(px(12.0))
                         .child(bar),
                 )
             })
@@ -1414,7 +1412,7 @@ impl ChatPaneView {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .bg(pal.chat_bg)
+            .bg(gpui::transparent_black())
             .flex()
             .flex_col()
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
@@ -1554,11 +1552,11 @@ impl ChatPaneView {
             .gap(px(10.0))
             .min_w(px(0.0))
             .flex_1()
-            .px(px(4.0))
-            .py(px(3.0))
-            .rounded(px(10.0))
+            .px(px(6.0))
+            .py(px(4.0))
+            .rounded(px(GLASS_RADII.card))
             .cursor_pointer()
-            .hover(move |s| s.bg(pal.hover_subtle))
+            .hover(move |s| s.bg(pal.interactive_hover))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 if is_group {
@@ -1585,7 +1583,7 @@ impl ChatPaneView {
                     .gap(px(1.0))
                     .child(
                         div()
-                            .text_size(px(14.5))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.text)
                             .truncate()
@@ -1598,7 +1596,7 @@ impl ChatPaneView {
                                 .text_color(if typing {
                                     pal.accent_fg
                                 } else if is_online {
-                                    if pal.is_dark { hex(0x8be8ae) } else { pal.green }
+                                    pal.green
                                 } else {
                                     pal.muted
                                 })
@@ -1608,12 +1606,18 @@ impl ChatPaneView {
                     }),
             );
 
-        // Hàng nút thao tác bên phải thanh tiêu đề hội thoại:
+        // Cụm nút thao tác bên phải thanh tiêu đề hội thoại dạng glass pill nổi:
         // Tìm kiếm -> Gọi thoại (1-1) -> Gọi video -> Menu (`•••`) -> Thông tin (`i`)
         let mut actions = div()
+            .px(px(4.0))
+            .py(px(3.0))
+            .rounded_full()
+            .bg(pal.interactive_bg)
+            .border_1()
+            .border_color(pal.specular_border)
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(2.0))
             .flex_shrink_0();
 
         if loading_chat {
@@ -1795,13 +1799,12 @@ impl ChatPaneView {
 
         div()
             .id("chat-header")
-            .h(px(58.0))
+            .h(px(56.0))
             .w_full()
             .flex_shrink_0()
             .px(px(14.0))
-            .bg(pal.bg2)
-            .border_b_1()
-            .border_color(pal.line_soft)
+            .pt(px(2.0))
+            .bg(gpui::transparent_black())
             .flex()
             .items_center()
             .justify_between()
@@ -3215,12 +3218,14 @@ impl ChatPaneView {
             .id("pinned-bar")
             .w_full()
             .flex_shrink_0()
-            .pl(px(14.0))
-            .pr(px(12.0))
+            .pl(px(12.0))
+            .pr(px(10.0))
             .py(px(6.0))
-            .bg(pal.pinned_bg)
-            .border_b_1()
-            .border_color(pal.line_soft)
+            .rounded(px(GLASS_RADII.card))
+            .bg(pal.elevated_bg)
+            .border_1()
+            .border_color(pal.specular_elevated)
+            .shadow(pal.card_shadow())
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -3230,28 +3235,22 @@ impl ChatPaneView {
 
         // Danh sách tin ghim xổ nổi đặt đè trên `stream_stage` để KHÔNG đẩy luồng tin nhắn xuống.
         let dropdown = if self.pinned_expanded && count > 1 {
-            let drop_bg = if pal.is_dark { hex(0x0d131f) } else { pal.surface };
-            let drop_border = if pal.is_dark {
-                hexa(0x94b2e0, 0.22)
-            } else {
-                pal.border_strong
-            };
             let mut drop = div()
                 .id("pinned-expanded-list")
                 .absolute()
                 // Thanh ghim là lớp phủ nổi trên mép trên khung nền nên dropdown bắt đầu
                 // ngay dưới thanh ghim thay vì bị thanh phủ mất hàng đầu.
-                .top(px(48.0))
+                .top(px(54.0))
                 .left(px(12.0))
                 .right(px(12.0))
                 .occlude()
                 .max_h(px(260.0))
                 .overflow_y_scroll()
-                .bg(drop_bg)
+                .bg(pal.elevated_bg)
                 .border_1()
-                .border_color(drop_border)
-                .rounded(px(12.0))
-                .shadow_lg()
+                .border_color(pal.specular_elevated)
+                .rounded(px(GLASS_RADII.popover))
+                .shadow(pal.elevated_shadow())
                 .p(px(6.0))
                 .flex()
                 .flex_col()
@@ -3557,11 +3556,11 @@ impl ChatPaneView {
             .right(px(12.0))
             .w(px(230.0))
             .p(px(5.0))
-            .rounded(px(12.0))
-            .bg(pal.glass)
+            .rounded(px(GLASS_RADII.popover))
+            .bg(pal.elevated_bg)
             .border_1()
-            .border_color(pal.border_strong)
-            .shadow_lg()
+            .border_color(pal.specular_elevated)
+            .shadow(pal.elevated_shadow())
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -3576,14 +3575,14 @@ impl ChatPaneView {
                 .w_full()
                 .px(px(10.0))
                 .py(px(8.0))
-                .rounded(px(8.0))
+                .rounded(px(GLASS_RADII.menu_item))
                 .flex()
                 .items_center()
                 .gap(px(9.0))
                 .text_size(px(13.0))
                 .text_color(pal.text)
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface3))
+                .hover(move |s| s.bg(pal.interactive_hover))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     on_click(cx);
@@ -3781,13 +3780,13 @@ fn header_action_btn(
     let hover_bg = if active {
         pal.accent_soft
     } else {
-        pal.hover_subtle
+        pal.interactive_hover
     };
-    let fg = if active { pal.accent_fg } else { pal.muted };
+    let fg = if active { pal.accent_fg } else { pal.text2 };
     div()
         .id(id)
-        .size(px(34.0))
-        .rounded(px(10.0))
+        .size(px(32.0))
+        .rounded_full()
         .bg(bg)
         .flex()
         .items_center()
@@ -3848,7 +3847,7 @@ fn render_empty_pane(
         .flex_1()
         .min_w(px(0.0))
         .h_full()
-        .bg(pal.chat_bg)
+        .bg(gpui::transparent_black())
         .flex()
         .flex_col()
         .items_center()

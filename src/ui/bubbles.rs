@@ -36,7 +36,7 @@ use crate::ui::media as m;
 use crate::ui::reaction::{render_heart_bursts, render_reaction_pills};
 use crate::ui::rich::{extract_first_url, render_link_preview_card, render_rich_card};
 use crate::ui::rows::Row;
-use crate::ui::theme::{Palette, hex, hexa};
+use crate::ui::theme::{GLASS_METRICS, GLASS_RADII, Palette, hex, hexa};
 
 mod chat_gif;
 mod copy_code;
@@ -1660,19 +1660,13 @@ pub fn render_message_row(
                         .px(px(12.0))
                         .py(px(3.5))
                         .rounded_full()
-                        .bg(if pal.is_oled {
-                            pal.surface2
-                        } else if pal.is_dark {
-                            hexa(0x161d2b, 0.90)
-                        } else {
-                            hexa(0x0f172a, 0.08)
-                        })
+                        .bg(pal.elevated_bg)
                         .border_1()
-                        .border_color(pal.border)
-                        .text_size(px(11.5))
+                        .border_color(pal.specular_border)
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.muted)
-                        .when(wallpaper, |d| d.bg(pal.surface).text_color(pal.text2))
+                        .when(wallpaper, |d| d.text_color(pal.text2))
                         .child(label),
                 )
                 .into_any_element()
@@ -1688,9 +1682,15 @@ pub fn render_message_row(
                 .child(
                     div()
                         .text_size(px(11.0))
-                        .text_color(pal.faint)
+                        .text_color(pal.muted)
                         .when(wallpaper, |d| {
-                            d.px(px(8.0)).rounded_full().bg(pal.surface).text_color(pal.text2)
+                            d.px(px(8.0))
+                                .py(px(2.0))
+                                .rounded_full()
+                                .bg(pal.elevated_bg)
+                                .border_1()
+                                .border_color(pal.specular_border)
+                                .text_color(pal.text2)
                         })
                         .child(label),
                 )
@@ -1737,7 +1737,7 @@ pub fn render_message_row(
                 return div().into_any_element();
             };
 
-            let font_px = 14.0_f32;
+            let font_px = 13.5_f32;
             let chat_w = chat_pane_width(store, window, cx);
             let is_narrow_chat = chat_w < 560.0;
             let bubble_max_w = responsive_bubble_max_w(chat_w, *mine);
@@ -2058,8 +2058,8 @@ pub fn render_message_row(
                 footer = footer.child(render_tick(&msg, *idx, pal, lang));
             }
 
-            // Nền bong bóng (tin đến `pal.surface2`, tin đi `pal.mine`,
-            // và nền gradient nổi bật cho tin Kiểu chữ `decorInfo`).
+            // Nền bong bóng (tin đến: Elevated Glass tầng 2, tin đi: sắc accent dịu `pal.mine`,
+            // và nền nổi bật cho tin Kiểu chữ `decorInfo`).
             let decor_cls =
                 if !is_recalled && !is_e2ee && !is_sticker_row && !is_poll && !is_media_only {
                 decor_class_of(&msg.raw)
@@ -2072,11 +2072,8 @@ pub fn render_message_row(
                 decor_bubble_background(dc, pal.is_dark)
             } else if *mine {
                 pal.mine.into()
-            } else if pal.is_dark {
-                pal.surface2.into()
             } else {
-                // Light mode: nền trắng tinh `#ffffff` khớp khung chatbox để bong bóng nổi rõ trên nền `#ecebe7`.
-                pal.surface.into()
+                pal.elevated_bg.into()
             };
             let bubble_border = if is_flashing {
                 pal.accent2
@@ -2087,15 +2084,15 @@ pub fn render_message_row(
             } else if is_sticker_row || is_poll {
                 gpui::transparent_black()
             } else if is_media_only {
-                pal.border
+                pal.specular_border
             } else if *mine {
                 pal.mine_border
             } else {
-                pal.border
+                pal.specular_border
             };
 
-            let r_big = px(17.0);
-            let r_tight = px(5.0);
+            let r_big = px(GLASS_RADII.bubble);
+            let r_tight = px(GLASS_RADII.bubble_grouped);
             let mut bubble_box = div()
                 .id(ElementId::Name(SharedString::from(format!("msg-bub-{idx}"))))
                 .relative()
@@ -2647,17 +2644,21 @@ pub fn render_message_row(
                 None
             };
 
-            // Khoảng cách dọc tinh gọn giữa các cụm tin nhắn:
-            // - Cùng người gửi liền kề: tổng khe hở 3px (`pt: 1.5, pb: 1.5`, không có khoảng chết từ nút like ẩn!)
-            // - Khác người gửi / đầu cụm: tổng khe hở 10.5px (`pt: 9.0, pb: 1.5`)
-            // - Có reaction pill thực tế: cộng thêm 3px đáy để pill không chạm vào tin tiếp theo.
-            let mt = if *first_of_group { px(9.0) } else { px(1.5) };
+            // Khoảng cách dọc tinh gọn theo GlassMetrics:
+            // - Cùng người gửi liền kề: tổng khe hở 3px (`bubble_group_gap`)
+            // - Khác người gửi / đầu cụm: tổng khe hở ~11px (`bubble_turn_gap`)
+            let half_group = GLASS_METRICS.bubble_group_gap * 0.5;
+            let mt = if *first_of_group {
+                px(GLASS_METRICS.bubble_turn_gap)
+            } else {
+                px(half_group)
+            };
             let mb = if has_visible_reactions {
                 px(4.5)
             } else if is_photo_album {
                 px(2.5)
             } else {
-                px(1.5)
+                px(half_group)
             };
 
             let st_row_hov = store.clone();

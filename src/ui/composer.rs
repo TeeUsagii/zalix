@@ -20,8 +20,7 @@ use crate::ui::zoom::{logical, px};
 use gpui::{
     AnimationExt as _, AnyElement, App, BoxShadow, ClipboardEntry, Context, Entity, Focusable as _,
     FontStyle, FontWeight, HighlightStyle, ImageSource, KeyDownEvent, MouseButton, ObjectFit,
-    Render, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, div, img,
-    linear_color_stop, linear_gradient, point,
+    Render, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, div, img, point,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{
@@ -39,7 +38,7 @@ use crate::ui::common::{
     render_async_img, render_avatar, render_inline_preview_text, request_emoji_for_store,
 };
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{GLASS_METRICS, GLASS_RADII, Palette, hex, hexa, palette};
 
 pub use crate::app::types::{ComposerFmt, FmtOp};
 
@@ -1569,12 +1568,13 @@ impl ComposerView {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .px(px(10.0))
-            .py(px(7.0))
-            .rounded(px(10.0))
-            .bg(pal.panel2)
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(GLASS_RADII.popover))
+            .bg(pal.elevated_bg)
             .border_1()
-            .border_color(pal.border)
+            .border_color(pal.specular_elevated)
+            .shadow(pal.card_shadow())
             .child(
                 div()
                     .w(px(3.0))
@@ -1823,10 +1823,11 @@ impl ComposerView {
             .gap(px(2.0))
             .px(px(10.0))
             .py(px(6.0))
-            .rounded(px(10.0))
-            .bg(pal.glass)
+            .rounded(px(GLASS_RADII.popover))
+            .bg(pal.elevated_bg)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.specular_elevated)
+            .shadow(pal.elevated_shadow())
             .child(
                 div()
                     .w_full()
@@ -2934,7 +2935,7 @@ impl ComposerView {
             div()
                 .id(id)
                 .size(px(30.0))
-                .rounded(px(8.0))
+                .rounded_full()
                 .bg(bg)
                 .flex()
                 .items_center()
@@ -2945,7 +2946,7 @@ impl ComposerView {
                     s.bg(if active {
                         pal.accent_soft
                     } else {
-                        pal.hover_subtle
+                        pal.interactive_hover
                     })
                 })
                 .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
@@ -3230,10 +3231,10 @@ impl Render for ComposerView {
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
-                .px(px(16.0))
+                .px(px(GLASS_METRICS.composer_inset_x))
                 .pt(px(4.0))
-                .pb(px(12.0))
-                .bg(pal.chat_bg)
+                .pb(px(GLASS_METRICS.composer_inset_bottom))
+                .bg(gpui::transparent_black())
                 .child(
                     div()
                         .id("composer-locked-banner")
@@ -3241,10 +3242,11 @@ impl Render for ComposerView {
                         .min_h(px(48.0))
                         .px(px(16.0))
                         .py(px(12.0))
-                        .rounded(px(16.0))
-                        .bg(pal.composer_bg)
+                        .rounded(px(GLASS_RADII.composer))
+                        .bg(pal.elevated_bg)
                         .border_1()
-                        .border_color(pal.border_strong)
+                        .border_color(pal.specular_elevated)
+                        .shadow(pal.elevated_shadow())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -3306,9 +3308,9 @@ impl Render for ComposerView {
             .flex_col()
             .gap(px(6.0))
             .flex_shrink_0()
-            .px(px(16.0))
+            .px(px(GLASS_METRICS.composer_inset_x))
             .pt(px(4.0))
-            .pb(px(12.0))
+            .pb(px(GLASS_METRICS.composer_inset_bottom))
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
                     crate::ui::bubbles::clear_msg_hover(&st_comp_hov, cx);
@@ -3408,7 +3410,7 @@ impl Render for ComposerView {
             root = root.child(self.render_attachments_strip(&pending_att, lang, pal, cx));
         }
 
-        // Vỏ 2 tầng nổi (floating card) trên nền đồng màu `pal.chat_bg`, viền sáng + glow khi focus:
+        // Floating Capsule Composer nổi tách khỏi đáy & 2 mép Chat Island, bề mặt Elevated Glass + viền specular 1px:
         let mut shell = div()
             .id("composer-shell")
             .w_full()
@@ -3416,48 +3418,19 @@ impl Render for ComposerView {
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
-            .rounded(px(16.0))
+            .rounded(px(GLASS_RADII.composer))
             .bg(if super::wallpaper::visible(self.store.read(cx)) {
-                gpui::Hsla { a: 1.0, ..pal.composer_bg }
+                gpui::Hsla { a: 0.96, ..pal.elevated_bg }
             } else {
-                pal.composer_bg
+                pal.elevated_bg
             })
             .border_1()
             .border_color(if is_focused {
-                if pal.is_dark {
-                    hexa(0x3b9eff, 0.80)
-                } else {
-                    pal.accent
-                }
+                pal.accent_border
             } else {
-                pal.border_strong
+                pal.specular_elevated
             })
-            .shadow(if is_focused {
-                vec![
-                    BoxShadow {
-                        color: hexa(pal.accent_rgb, if pal.is_dark { 0.30 } else { 0.18 }),
-                        offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(14.0),
-                        spread_radius: px(1.0),
-                        inset: false,
-                    },
-                    BoxShadow {
-                        color: hexa(0x000000, if pal.is_dark { 0.34 } else { 0.08 }),
-                        offset: point(px(0.0), px(4.0)),
-                        blur_radius: px(16.0),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    },
-                ]
-            } else {
-                vec![BoxShadow {
-                    color: hexa(0x000000, if pal.is_dark { 0.32 } else { 0.08 }),
-                    offset: point(px(0.0), px(4.0)),
-                    blur_radius: px(16.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                }]
-            })
+            .shadow(pal.elevated_shadow())
             .overflow_hidden()
             .child(self.render_action_row(
                 picker_open,
@@ -3480,9 +3453,9 @@ impl Render for ComposerView {
             && fmt.spans[0].start == 0
             && fmt.spans[0].end == draft.len()
         {
-            fmt.spans[0].style.font_size.map(|v| v as f32).unwrap_or(14.0)
+            fmt.spans[0].style.font_size.map(|v| v as f32).unwrap_or(13.5)
         } else {
-            14.0
+            13.5
         };
         let st_tok = self.store.clone();
         let tok_size_px = (uniform_font_px * 1.32).round().clamp(18.0, 24.0);
@@ -3615,47 +3588,21 @@ impl Render for ComposerView {
 
         let textarea_wrap = div().flex_1().min_w_0().px(px(2.0)).py(px(1.0)).child(ta);
 
-        // Nút Gửi ("Soft Squircle Gem"): gradient 135° đồng bộ theo màu Primary + mũi tên đối lập màu (`pal.accent_ink`)
+        // Nút Gửi tròn tinh gọn, đồng bộ phong cách kính tĩnh tại (không neon / bóng màu gắt)
         let right_btn: AnyElement = if can_send {
-            let g0 = pal.accent_grad_start;
-            let g1 = pal.accent_grad_end;
-            let gh0 = pal.accent_grad_hover_start;
-            let gh1 = pal.accent_grad_hover_end;
-            let border_tint = if crate::ui::theme::contrast_ink_rgb(pal.accent_rgb) == 0xffffff {
-                hexa(0xffffff, 0.24)
-            } else {
-                hexa(0x0b1220, 0.16)
-            };
             div()
                 .id("composer-send-btn")
-                .size(px(34.0))
-                .rounded(px(10.0))
-                .bg(linear_gradient(
-                    135.0,
-                    linear_color_stop(g0, 0.0),
-                    linear_color_stop(g1, 1.0),
-                ))
+                .size(px(32.0))
+                .rounded_full()
+                .bg(pal.accent)
                 .border_1()
-                .border_color(border_tint)
-                .shadow(vec![BoxShadow {
-                    color: hexa(pal.accent_rgb, if pal.is_dark { 0.42 } else { 0.28 }),
-                    offset: point(px(0.0), px(3.0)),
-                    blur_radius: px(10.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                }])
+                .border_color(pal.specular_elevated)
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
                 .cursor_pointer()
-                .hover(move |s| {
-                    s.bg(linear_gradient(
-                        135.0,
-                        linear_color_stop(gh0, 0.0),
-                        linear_color_stop(gh1, 1.0),
-                    ))
-                })
+                .hover(move |s| s.bg(pal.accent2))
                 .active(|s| s.opacity(0.88))
                 .tooltip(move |window, cx| {
                     Tooltip::new(t(lang, "Gửi tin nhắn", "Send message")).build(window, cx)
@@ -3664,22 +3611,22 @@ impl Render for ComposerView {
                     cx.stop_propagation();
                     chat_actions::send_text_now(store_send.clone(), cx);
                 })
-                .child(icon(IconKind::Send, 17.0, pal.accent_ink))
+                .child(icon(IconKind::Send, 16.0, pal.accent_ink))
                 .into_any_element()
         } else {
             div()
                 .id("composer-like-btn")
-                .size(px(34.0))
+                .size(px(32.0))
                 .rounded_full()
-                .bg(pal.accent_soft)
+                .bg(pal.interactive_bg)
                 .border_1()
-                .border_color(pal.accent_border)
+                .border_color(pal.specular_border)
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
                 .cursor_pointer()
-                .hover(move |s| s.bg(hexa(pal.accent_rgb, 0.26)))
+                .hover(move |s| s.bg(pal.interactive_hover))
                 .tooltip(move |window, cx| {
                     Tooltip::new(t(lang, "Gửi nhanh lượt thích", "Send quick like"))
                         .build(window, cx)
@@ -3688,7 +3635,7 @@ impl Render for ComposerView {
                     cx.stop_propagation();
                     chat_actions::send_quick_like(store_like.clone(), cx);
                 })
-                .child(icon(IconKind::Like, 16.5, pal.accent_fg))
+                .child(icon(IconKind::Like, 16.0, pal.accent_fg))
                 .into_any_element()
         };
 
