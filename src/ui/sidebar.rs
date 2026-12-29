@@ -39,7 +39,7 @@ use crate::ui::common::{
     render_inline_preview_text, vertical_scrollbar, vertical_scrollbar_auto,
 };
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette};
 
 /// Chiều cao cố định mỗi dòng hội thoại trong `uniform_list` (khớp `.thread` + dòng reaction thứ 3).
 const THREAD_ROW_HEIGHT_PX: f32 = 66.0;
@@ -1375,15 +1375,15 @@ impl SidebarView {
             .id("sidebar-search-box")
             .flex_1()
             .min_w_0()
-            .h(px(32.0))
-            .px(px(8.0))
-            .rounded(px(7.0))
-            .bg(pal.surface2)
+            .h(px(34.0))
+            .px(px(11.0))
+            .rounded(px(GLASS_RADII.pill))
+            .bg(pal.interactive_bg)
             .border_1()
             .border_color(if in_search_mode {
-                pal.accent
+                pal.accent_border
             } else {
-                pal.border
+                pal.specular_border
             })
             .flex()
             .items_center()
@@ -1493,13 +1493,13 @@ impl SidebarView {
             let add_friend_btn = div()
                 .id("sidebar-add-friend")
                 .size(px(32.0))
-                .rounded(px(8.0))
+                .rounded(px(GLASS_RADII.card))
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface3))
+                .hover(move |s| s.bg(pal.interactive_hover))
                 .tooltip(move |window, cx| {
                     Tooltip::new(t(lang, "Thêm bạn", "Add friend")).build(window, cx)
                 })
@@ -1517,13 +1517,13 @@ impl SidebarView {
             let create_group_btn = div()
                 .id("sidebar-create-group")
                 .size(px(32.0))
-                .rounded(px(8.0))
+                .rounded(px(GLASS_RADII.card))
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface3))
+                .hover(move |s| s.bg(pal.interactive_hover))
                 .tooltip(move |window, cx| {
                     Tooltip::new(t(lang, "Tạo nhóm chat", "Create group")).build(window, cx)
                 })
@@ -5661,13 +5661,12 @@ impl Render for SidebarView {
             .w(px(sidebar_w))
             .h_full()
             .flex_shrink_0()
-            .bg(pal.bg2)
+            .bg(pal.island_bg)
             .when(!is_mobile, |d| {
-                d.border_r_1().border_color(if compact_layout {
-                    pal.border_strong
-                } else {
-                    pal.line_soft
-                })
+                d.rounded(px(GLASS_RADII.island))
+                    .border_1()
+                    .border_color(pal.specular_border)
+                    .shadow(pal.island_shadow())
             })
             .flex()
             .flex_col()
@@ -5861,14 +5860,8 @@ fn render_thread_row(
     let avatar_el = render_thread_avatar(store, thread, is_online, pal, cx);
     let avatar_btn = div().flex_shrink_0().child(avatar_el);
 
-    // Hàng 1: Tên (13.5px) + OA/Ghim + Thời gian (10.5px faint) khớp 1:1 `.tname`/`.ttime` trên `main`
-    let name_color = if (active || has_unread) && pal.is_dark {
-        hex(0xffffff)
-    } else if pal.is_dark {
-        hex(0xdde6f5)
-    } else {
-        pal.text
-    };
+    // Hàng 1: Tên (13.5px) + OA/Ghim + Thời gian (11px muted)
+    let name_color = pal.text;
     let mut name_row = div()
         .w_full()
         .flex()
@@ -6050,26 +6043,25 @@ fn render_thread_row(
         );
     }
 
+    // Active conversation nổi lên như một mini glass card (không dùng khối xanh đặc chói mắt).
     let row_bg = if active {
-        pal.accent_soft
-    } else {
-        gpui::transparent_black()
-    };
-    let row_border = if active {
         if pal.is_dark {
-            hexa(pal.accent_rgb, 0.28)
+            pal.interactive_active
         } else {
-            hexa(pal.accent_rgb, 0.24)
+            pal.elevated_bg
         }
     } else {
         gpui::transparent_black()
     };
-    let hover_bg = if active {
-        pal.accent_soft
-    } else if pal.is_dark {
-        hexa(0xffffff, 0.045)
+    let row_border = if active {
+        pal.specular_elevated
     } else {
-        pal.surface2
+        gpui::transparent_black()
+    };
+    let hover_bg = if active {
+        row_bg
+    } else {
+        pal.interactive_hover
     };
 
     let st_left = store.clone();
@@ -6082,8 +6074,8 @@ fn render_thread_row(
         .h(px(THREAD_ROW_HEIGHT_PX))
         .flex_shrink_0()
         .overflow_hidden()
-        .px(px(7.0))
-        .py(px(1.0))
+        .px(px(8.0))
+        .py(px(2.0))
         .child(
             div()
                 .id(ElementId::Name(SharedString::from(format!(
@@ -6092,11 +6084,12 @@ fn render_thread_row(
                 .w_full()
                 .h_full()
                 .overflow_hidden()
-                .px(px(9.0))
-                .rounded(px(11.0))
+                .px(px(10.0))
+                .rounded(px(GLASS_RADII.card))
                 .bg(row_bg)
                 .border_1()
                 .border_color(row_border)
+                .when(active, |d| d.shadow(pal.card_shadow()))
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -6859,11 +6852,11 @@ pub(crate) fn render_side_filter_overlay(
         .top(px(top_px))
         .left(px(left_px))
         .w(px(width_px))
-        .rounded(px(12.0))
-        .bg(pal.glass)
+        .rounded(px(GLASS_RADII.popover))
+        .bg(pal.elevated_bg)
         .border_1()
-        .border_color(pal.border_strong)
-        .shadow_lg()
+        .border_color(pal.specular_elevated)
+        .shadow(pal.elevated_shadow())
         .overflow_hidden()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -7057,11 +7050,11 @@ pub fn render_side_more_popover(
         .top(px(top_px))
         .left(px(card_left))
         .w(px(card_w))
-        .rounded(px(12.0))
-        .bg(pal.glass)
+        .rounded(px(GLASS_RADII.popover))
+        .bg(pal.elevated_bg)
         .border_1()
-        .border_color(pal.border_strong)
-        .shadow_lg()
+        .border_color(pal.specular_elevated)
+        .shadow(pal.elevated_shadow())
         .overflow_hidden()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

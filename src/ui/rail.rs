@@ -17,8 +17,8 @@ use gpui::prelude::*;
 use gpui::AnimationExt as _;
 use crate::ui::zoom::px;
 use gpui::{
-    AnyElement, App, AsyncApp, BoxShadow, ElementId, Entity, FontWeight, Hsla, MouseButton,
-    SharedString, Window, div, point,
+    AnyElement, App, AsyncApp, ElementId, Entity, FontWeight, Hsla, MouseButton, SharedString,
+    Window, div,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -29,7 +29,7 @@ use crate::system::profiles::{self, MAX_PROFILES, ProfileMenuItem};
 use crate::system::tray::badge_label;
 use crate::ui::common::{count_badge, render_avatar};
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{GLASS_METRICS, GLASS_RADII, Palette, hex, hexa, palette};
 
 /// 4 tab thanh điều hướng trái: Tin nhắn · Bạn bè · Thông báo · Thùng rác.
 #[allow(dead_code)]
@@ -74,87 +74,56 @@ fn rail_nav_btn(
     pal: Palette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let light_ink_rgb = pal.rail_ink_rgb;
     let (bg, border, icon_color, hover_bg) = if studio {
         if active {
             (
-                if pal.is_dark {
-                    pal.accent_soft
-                } else {
-                    pal.rail_active
-                },
-                if pal.is_dark {
-                    hexa(pal.accent_rgb, 0.48)
-                } else {
-                    hexa(light_ink_rgb, 0.34)
-                },
-                if pal.is_dark {
-                    pal.accent_fg
-                } else {
-                    pal.rail_ink
-                },
-                if pal.is_dark {
-                    hexa(pal.accent_rgb, 0.24)
-                } else {
-                    pal.rail_active
-                },
+                pal.accent_soft,
+                pal.accent_border,
+                pal.accent_fg,
+                pal.accent_soft,
             )
         } else {
             (
-                if pal.is_dark {
-                    hexa(pal.accent_rgb, 0.09)
-                } else {
-                    hexa(light_ink_rgb, 0.14)
-                },
-                if pal.is_dark {
-                    hexa(pal.accent_rgb, 0.20)
-                } else {
-                    hexa(light_ink_rgb, 0.24)
-                },
-                if pal.is_dark {
-                    pal.accent_fg
-                } else {
-                    pal.rail_ink
-                },
-                if pal.is_dark {
-                    hexa(pal.accent_rgb, 0.22)
-                } else {
-                    hexa(light_ink_rgb, 0.22)
-                },
+                pal.interactive_bg,
+                pal.specular_border,
+                pal.text2,
+                pal.interactive_hover,
             )
         }
     } else if active {
         (
-            pal.rail_active,
             if pal.is_dark {
-                pal.accent_border
+                pal.interactive_active
             } else {
-                hexa(light_ink_rgb, 0.24)
+                pal.elevated_bg
             },
+            pal.specular_elevated,
+            pal.accent_fg,
             if pal.is_dark {
-                pal.accent_fg
+                pal.interactive_active
             } else {
-                pal.rail_ink
+                pal.elevated_bg
             },
-            pal.rail_active,
         )
     } else {
         (
             gpui::transparent_black(),
             gpui::transparent_black(),
-            pal.rail_fg,
-            pal.rail_hover,
+            pal.text2,
+            pal.interactive_hover,
         )
     };
+    let _ = radius_px;
 
     let mut btn = div()
         .id(id)
         .relative()
-        .size(px(42.0))
-        .rounded(px(radius_px))
+        .size(px(40.0))
+        .rounded(px(GLASS_RADII.card))
         .bg(bg)
         .border_1()
         .border_color(border)
+        .when(active && !studio, |d| d.shadow(pal.card_shadow()))
         .flex()
         .items_center()
         .justify_center()
@@ -166,15 +135,23 @@ fn rail_nav_btn(
             cx.stop_propagation();
             on_click(window, cx);
         })
+        .when(active && !studio, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(-1.0))
+                    .top(px(11.0))
+                    .w(px(3.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .bg(pal.accent),
+            )
+        })
         .child(icon(kind, icon_size, icon_color));
 
     if let Some(label) = badge {
         if subtle_badge {
-            let (badge_bg, badge_fg) = if pal.is_dark {
-                (pal.surface3, pal.muted)
-            } else {
-                (hexa(pal.rail_ink_rgb, 0.22), pal.rail_ink)
-            };
+            let (badge_bg, badge_fg) = (pal.interactive_active, pal.text2);
             btn = btn.child(
                 div()
                     .absolute()
@@ -197,7 +174,7 @@ fn rail_nav_btn(
                     .child(
                         count_badge(label, pal.badge, hex(0xffffff), true)
                             .border_1()
-                            .border_color(pal.rail),
+                            .border_color(pal.island_bg),
                     ),
             );
         }
@@ -269,19 +246,15 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         me_name.clone()
     };
 
-    // Avatar chính mình 42×42: bấm mở menu Avatar (Hồ sơ cá nhân · Tài khoản · Thêm tài khoản mới).
+    // Avatar chính mình 38×38: bấm mở menu Avatar (Hồ sơ cá nhân · Tài khoản · Thêm tài khoản mới).
     let st_me = store.clone();
-    let me_ring = if pal.is_dark {
-        pal.accent_border
-    } else {
-        hexa(pal.rail_ink_rgb, 0.35)
-    };
+    let me_ring = pal.specular_elevated;
     let me_tip = SharedString::from(display_name.clone());
     let me_btn = div()
         .id("rail-me")
         .relative()
-        .size(px(42.0))
-        .mb(px(8.0))
+        .size(px(38.0))
+        .mb(px(6.0))
         .rounded_full()
         .border_1()
         .border_color(me_ring)
@@ -290,7 +263,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         .justify_center()
         .flex_shrink_0()
         .cursor_pointer()
-        .hover(move |s| s.bg(pal.rail_hover))
+        .hover(move |s| s.bg(pal.interactive_hover))
         .tooltip(move |window, cx| Tooltip::new(me_tip.clone()).build(window, cx))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
@@ -322,7 +295,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
             store,
             &avatar,
             &display_name,
-            40.0,
+            36.0,
             false,
             pal,
             cx,
@@ -500,59 +473,26 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         }
         _ => t(lang, "Thiết lập", "Settings").into(),
     };
-    let light_ink_rgb = pal.rail_ink_rgb;
     let (set_bg, set_border, set_icon_color, set_hover_bg) = if settings_open {
         (
-            if pal.is_dark {
-                pal.accent_soft
-            } else {
-                pal.rail_active
-            },
-            if pal.is_dark {
-                hexa(pal.accent_rgb, 0.48)
-            } else {
-                hexa(light_ink_rgb, 0.34)
-            },
-            if pal.is_dark {
-                pal.accent_fg
-            } else {
-                pal.rail_ink
-            },
-            if pal.is_dark {
-                hexa(pal.accent_rgb, 0.24)
-            } else {
-                pal.rail_active
-            },
+            pal.accent_soft,
+            pal.accent_border,
+            pal.accent_fg,
+            pal.accent_soft,
         )
     } else {
         (
-            if pal.is_dark {
-                hexa(pal.accent_rgb, 0.09)
-            } else {
-                hexa(light_ink_rgb, 0.14)
-            },
-            if pal.is_dark {
-                hexa(pal.accent_rgb, 0.20)
-            } else {
-                hexa(light_ink_rgb, 0.24)
-            },
-            if pal.is_dark {
-                pal.accent_fg
-            } else {
-                pal.rail_ink
-            },
-            if pal.is_dark {
-                hexa(pal.accent_rgb, 0.22)
-            } else {
-                hexa(light_ink_rgb, 0.22)
-            },
+            pal.interactive_bg,
+            pal.specular_border,
+            pal.text2,
+            pal.interactive_hover,
         )
     };
     let mut btn_settings = div()
         .id("rail-btn-settings")
         .relative()
-        .size(px(42.0))
-        .rounded(px(11.0))
+        .size(px(40.0))
+        .rounded(px(GLASS_RADII.card))
         .bg(set_bg)
         .border_1()
         .border_color(set_border)
@@ -617,7 +557,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                         .rounded_full()
                         .bg(dot_color)
                         .border_2()
-                        .border_color(pal.rail),
+                        .border_color(pal.island_bg),
                 ),
         );
     }
@@ -626,17 +566,19 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
 
     div()
         .id("main-rail")
-        .w(px(64.0))
+        .w(px(GLASS_METRICS.rail_width))
         .h_full()
         .flex_shrink_0()
-        .bg(pal.rail)
-        .border_r_1()
-        .border_color(pal.line_soft)
+        .rounded(px(GLASS_RADII.island))
+        .bg(pal.island_bg)
+        .border_1()
+        .border_color(pal.specular_border)
+        .shadow(pal.island_shadow())
         .flex()
         .flex_col()
         .items_center()
-        .py(px(12.0))
-        .gap(px(5.0))
+        .py(px(10.0))
+        .gap(px(6.0))
         .child(me_btn)
         .child(tab_chat)
         .child(tab_contacts)
@@ -1115,21 +1057,9 @@ pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Opt
         me_name.clone()
     };
 
-    let pop_bg = if pal.is_dark {
-        hexa(0x131722, 0.97)
-    } else {
-        hexa(0xffffff, 0.98)
-    };
-    let pop_border = if pal.is_dark {
-        hexa(0xffffff, 0.12)
-    } else {
-        hexa(0x0f172a, 0.12)
-    };
-    let pop_hover = if pal.is_dark {
-        hexa(0xffffff, 0.08)
-    } else {
-        hexa(0x0f172a, 0.05)
-    };
+    let pop_bg = pal.elevated_bg;
+    let pop_border = pal.specular_elevated;
+    let pop_hover = pal.interactive_hover;
 
     let st_out = store.clone();
     let st_close_rc = store.clone();
@@ -1160,21 +1090,17 @@ pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Opt
     let card = div()
         .id("rail-avatar-popover")
         .absolute()
-        .left(px(72.0))
-        .top(px(12.0))
+        .left(px(
+            GLASS_METRICS.outer_pad + GLASS_METRICS.rail_width + GLASS_METRICS.island_gap,
+        ))
+        .top(px(GLASS_METRICS.outer_pad))
         .w(px(236.0))
         .p(px(6.0))
-        .rounded(px(14.0))
+        .rounded(px(GLASS_RADII.popover))
         .bg(pop_bg)
         .border_1()
         .border_color(pop_border)
-        .shadow(vec![BoxShadow {
-            color: hexa(0x000000, if pal.is_dark { 0.48 } else { 0.14 }),
-            offset: point(px(0.0), px(10.0)),
-            blur_radius: px(28.0),
-            spread_radius: px(0.0),
-            inset: false,
-        }])
+        .shadow(pal.elevated_shadow())
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down_out(move |_, _, cx| {
@@ -1219,7 +1145,7 @@ pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Opt
                 .w_full()
                 .px(px(9.0))
                 .py(px(7.5))
-                .rounded(px(9.0))
+                .rounded(px(GLASS_RADII.menu_item))
                 .flex()
                 .items_center()
                 .gap(px(9.0))
@@ -1269,7 +1195,7 @@ pub fn render_avatar_menu_popover(store: &Entity<AppStore>, cx: &mut App) -> Opt
                         .w_full()
                         .px(px(9.0))
                         .py(px(7.5))
-                        .rounded(px(9.0))
+                        .rounded(px(GLASS_RADII.menu_item))
                         .flex()
                         .items_center()
                         .gap(px(9.0))

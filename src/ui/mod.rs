@@ -1411,9 +1411,9 @@ fn render_csd_titlebar(
         .h(px(34.0))
         .flex_shrink_0()
         .px(px(10.0))
-        .bg(pal.bg2)
+        .bg(pal.canvas_bg)
         .border_b_1()
-        .border_color(pal.border)
+        .border_color(pal.line_soft)
         .flex()
         .items_center()
         .justify_between()
@@ -1878,7 +1878,7 @@ impl Render for RootShell {
             .size_full()
             .overflow_hidden()
             .font_family(theme::current_ui_font_family())
-            .bg(pal.bg)
+            .bg(pal.canvas_bg)
             .text_color(pal.text);
         let hotkey_recording = self.store.read(cx).settings_open
             && self.settings_modal.read(cx).is_recording_hotkey_pub();
@@ -1907,8 +1907,21 @@ impl Render for RootShell {
         // - Màn rộng thu gọn HOẶC màn hẹp (< 900px): ẩn cả Rail + Sidebar; giọt nước slime bám mép trái `x = 0`
         //   (kéo dọc đàn hồi, đổi màu khi có unread, Quick Unread Peek, Stack Bubble tin mới & ngăn kéo nổi trượt mượt)
         let eff_vw = if vw > 100.0 { vw } else { self.last_viewport.0 };
+        let outer_pad = if is_mobile {
+            0.0
+        } else if eff_vw >= 1024.0 {
+            theme::GLASS_METRICS.outer_pad
+        } else {
+            theme::GLASS_METRICS.outer_pad_compact
+        };
+        let island_gap = if is_mobile {
+            0.0
+        } else {
+            theme::GLASS_METRICS.island_gap
+        };
+        let rail_w = theme::GLASS_METRICS.rail_width;
         let sb_w = sidebar::compute_sidebar_width(is_compact, eff_vw);
-        let nav_panel_w = 64.0 + sb_w;
+        let nav_panel_w = rail_w + island_gap + sb_w;
         let dock_p = self.dock_slide_progress.clamp(0.0, 1.0);
         let float_p = self.floating_slide_progress.clamp(0.0, 1.0);
         let show_docked_nav = dock_p > 0.002 && !is_mobile;
@@ -1924,6 +1937,7 @@ impl Render for RootShell {
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
+            .when(!is_mobile, |d| d.p(px(outer_pad)).gap(px(island_gap)))
             .overflow_hidden();
 
         if show_docked_nav {
@@ -1934,7 +1948,7 @@ impl Render for RootShell {
                 .w(px(nav_w))
                 .h_full()
                 .flex_shrink_0()
-                .overflow_hidden()
+                .when(nav_sliding, |d| d.overflow_hidden())
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.raw_nav_hovered = *hovered;
                     if this.droplet_dragging {
@@ -1974,6 +1988,7 @@ impl Render for RootShell {
                         .ml(px(shift_x))
                         .flex()
                         .flex_row()
+                        .gap(px(island_gap))
                         .child(rail::render_rail(&self.store, window, cx))
                         .child(self.sidebar.clone()),
                 );
@@ -1987,7 +2002,8 @@ impl Render for RootShell {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .overflow_hidden();
+            .when(!is_mobile, |d| d.gap(px(island_gap)))
+            .when(is_mobile || show_info_overlay, |d| d.overflow_hidden());
 
         if rail_tab == 1 {
             main_stage = main_stage.child(
@@ -1995,6 +2011,13 @@ impl Render for RootShell {
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
+                    .when(!is_mobile, |d| {
+                        d.rounded(px(theme::GLASS_RADII.island))
+                            .bg(pal.island_bg)
+                            .border_1()
+                            .border_color(pal.specular_border)
+                            .shadow(pal.island_shadow())
+                    })
                     .overflow_hidden()
                     .child(self.contacts.clone()),
             );
@@ -2004,6 +2027,13 @@ impl Render for RootShell {
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
+                    .when(!is_mobile, |d| {
+                        d.rounded(px(theme::GLASS_RADII.island))
+                            .bg(pal.island_bg)
+                            .border_1()
+                            .border_color(pal.specular_border)
+                            .shadow(pal.island_shadow())
+                    })
                     .overflow_hidden()
                     .child(chat_el),
             );
@@ -2203,7 +2233,13 @@ impl Render for RootShell {
             );
             let drop_center_y =
                 sidebar_edge::droplet_center_y(self.droplet_y_ratio, geom.height, stage_h_f32);
-            let drop_left = nav_panel_w * nav_open_p;
+            let drop_left = if show_docked_nav {
+                outer_pad + nav_panel_w * nav_open_p
+            } else if show_floating_nav {
+                (outer_pad + nav_panel_w) * nav_open_p
+            } else {
+                0.0
+            };
             let is_hover_mode = sidebar_reveal_mode == "hover" && !is_mobile;
             let use_primary_dye = drop_color_mode == "primary";
 
@@ -2212,7 +2248,8 @@ impl Render for RootShell {
                 self.unread_peek_closing = false;
             }
             if show_floating_nav {
-                let float_shift_x = -nav_panel_w * (1.0 - float_p);
+                let drawer_total_w = nav_panel_w + outer_pad;
+                let float_shift_x = -drawer_total_w * (1.0 - float_p);
                 let mut scrim = div()
                     .id("desktop-collapsed-scrim")
                     .absolute()
@@ -2241,10 +2278,13 @@ impl Render for RootShell {
                     .top_0()
                     .bottom_0()
                     .left(px(float_shift_x))
-                    .w(px(nav_panel_w))
+                    .w(px(drawer_total_w))
                     .h_full()
+                    .pl(px(outer_pad))
+                    .py(px(outer_pad))
                     .flex()
                     .flex_row()
+                    .gap(px(island_gap))
                     .occlude()
                     .on_scroll(|_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2675,8 +2715,13 @@ impl Render for RootShell {
             };
             let top_px = (if needs_csd { 34.0 } else { 0.0 })
                 + (if has_call_bar { 42.0 } else { 0.0 })
-                + 90.0;
-            let left_px = if is_mobile { 10.0 } else { 64.0 + 10.0 };
+                + outer_pad
+                + 92.0;
+            let left_px = if is_mobile {
+                10.0
+            } else {
+                outer_pad + rail_w + island_gap + 10.0
+            };
             if sidebar_visible {
                 if let Some(ov) = sidebar::render_side_filter_overlay(
                     &self.store,
