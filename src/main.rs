@@ -115,9 +115,9 @@ fn open_main_window(
         WindowBounds::Windowed(bounds)
     };
     let initial_title = if logged_in && !me_name.is_empty() {
-        format!("Zalux - {me_name}")
+        format!("Zalix - {me_name}")
     } else {
-        "Zalux".to_string()
+        "Zalix".to_string()
     };
 
     let window_background = if glass_blur && !oled_dark && !selftest::is_headless_self_test() {
@@ -136,7 +136,7 @@ fn open_main_window(
         show: !selftest::is_headless_self_test(),
         is_resizable: true,
         is_minimizable: true,
-        app_id: Some("zalux-r".to_string()),
+        app_id: Some("zalix".to_string()),
         window_min_size: Some(ui::zoom::unscaled_window_size(boot_win.min_w, boot_win.min_h)),
         window_decorations: Some(WindowDecorations::Server),
         window_background,
@@ -349,14 +349,14 @@ fn sync_lightbox_window(
         let opts = WindowOptions {
             window_bounds: Some(window_bounds),
             titlebar: Some(TitlebarOptions {
-                title: Some("Zalux".into()),
+                title: Some("Zalix".into()),
                 ..Default::default()
             }),
             focus: true,
             show: true,
             is_resizable: true,
             is_minimizable: true,
-            app_id: Some("zalux-r-lightbox".to_string()),
+            app_id: Some("zalix-lightbox".to_string()),
             window_min_size: Some(ui::zoom::unscaled_window_size(960.0, 640.0)),
             ..Default::default()
         };
@@ -546,7 +546,7 @@ fn sync_screenshot_window(
                 is_resizable: false,
                 is_minimizable: false,
                 display_id: session.target_display_id,
-                app_id: Some("zalux-r-screenshot".to_string()),
+                app_id: Some("zalix-screenshot".to_string()),
                 ..Default::default()
             };
             let store_entity = store.clone();

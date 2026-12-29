@@ -394,7 +394,7 @@ pub fn render(
             ),
         ),
         Mode::Loading => (
-            t(lang, "Zalux đã khoá", "Zalux is locked"),
+            t(lang, "Zalix đã khoá", "Zalix is locked"),
             t(
                 lang,
                 "Đang kiểm tra trạng thái khoá…",
@@ -402,7 +402,7 @@ pub fn render(
             ),
         ),
         _ => (
-            t(lang, "Zalux đã khoá", "Zalux is locked"),
+            t(lang, "Zalix đã khoá", "Zalix is locked"),
             t(
                 lang,
                 "Nhập mã PIN để tiếp tục sử dụng.",
@@ -459,7 +459,7 @@ pub fn render(
                         .text_size(px(14.5))
                         .font_weight(FontWeight::BOLD)
                         .text_color(pal.text)
-                        .child("Zalux"),
+                        .child("Zalix"),
                 ),
         )
         .child(
@@ -1091,8 +1091,8 @@ pub fn render(
         .child(icon(IconKind::Shield, 11.5, pal.faint))
         .child(t(
             lang,
-            "Zalux · Dữ liệu được bảo vệ trên thiết bị",
-            "Zalux · Data protected on this device",
+            "Zalix · Dữ liệu được bảo vệ trên thiết bị",
+            "Zalix · Data protected on this device",
         ));
 
     let keys = store.clone();

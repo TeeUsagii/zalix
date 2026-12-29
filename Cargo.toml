@@ -9,10 +9,10 @@ exclude = [
 ]
 
 [package]
-name = "zalux-r"
+name = "zalix"
 version = "1.6.0"
 edition = "2021"
-description = "Zalux Rush - native desktop client for Zalo"
+description = "Zalix - native desktop client for Zalo"
 license = "GPL-3.0-only"
 authors = ["Zalux Contributors"]
 repository = "https://github.com/todo-laterx/zalux-r"

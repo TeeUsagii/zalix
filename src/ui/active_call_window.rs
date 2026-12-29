@@ -327,19 +327,19 @@ pub fn speaker_layout(
 
 fn window_title_for(snap: &ActiveCallSnapshot, lang: Lang) -> String {
     match snap {
-        ActiveCallSnapshot::None => "Zalux Call".to_string(),
+        ActiveCallSnapshot::None => "Zalix Call".to_string(),
         ActiveCallSnapshot::OneToOne(c) => {
             if c.name.trim().is_empty() {
-                "Zalux Call".to_string()
+                "Zalix Call".to_string()
             } else {
-                format!("Zalux Call — {}", c.name.trim())
+                format!("Zalix Call — {}", c.name.trim())
             }
         }
         ActiveCallSnapshot::Group(g) => {
             if g.name.trim().is_empty() {
-                format!("Zalux Call — {}", t(lang, "Cuộc gọi nhóm", "Group call"))
+                format!("Zalix Call — {}", t(lang, "Cuộc gọi nhóm", "Group call"))
             } else {
-                format!("Zalux Call — {}", g.name.trim())
+                format!("Zalix Call — {}", g.name.trim())
             }
         }
     }

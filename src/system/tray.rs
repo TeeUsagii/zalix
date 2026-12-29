@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::i18n::Lang;
 
-const TRAY_TITLE: &str = "Zalux";
+const TRAY_TITLE: &str = "Zalix";
 const ORDERING: Ordering = Ordering::SeqCst;
 
 static BADGE_TOTAL: AtomicI64 = AtomicI64::new(0);
@@ -782,7 +782,7 @@ mod platform {
 
             let mut menu_items: Vec<ksni::MenuItem<Self>> = vec![
                 StandardItem {
-                    label: t(lang, "Mở Zalux", "Open Zalux").to_string(),
+                    label: t(lang, "Mở Zalix", "Open Zalix").to_string(),
                     activate: Box::new(|this: &mut Self| {
                         this.emit(json!({ "action": "show-main" }));
                     }),
@@ -1253,7 +1253,7 @@ mod platform {
         if hmenu.is_null() {
             return;
         }
-        let lbl_open = wide_nul(t(lang, "Mở Zalux", "Open Zalux"));
+        let lbl_open = wide_nul(t(lang, "Mở Zalix", "Open Zalix"));
         let lbl_settings = wide_nul(t(lang, "Cài đặt", "Settings"));
 
         AppendMenuW(hmenu, MF_STRING, CMD_SHOW_MAIN, lbl_open.as_ptr());
@@ -1660,8 +1660,8 @@ mod tests {
 
     #[test]
     fn window_title_with_badge() {
-        assert_eq!(window_title(0), "Zalux");
-        assert_eq!(window_title(3), "(3) Zalux");
+        assert_eq!(window_title(0), "Zalix");
+        assert_eq!(window_title(3), "(3) Zalix");
     }
 
     fn blank(size: usize) -> Vec<u8> {
