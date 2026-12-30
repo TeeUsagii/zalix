@@ -1997,9 +1997,9 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                         } else {
                             t.name.clone()
                         };
-                        (display_tname, t.muted, t.group)
+                        (display_tname, t.muted, t.group, t.hidden || t.pin_protected)
                     });
-                    let is_group = ft.as_ref().map(|(_, _, g)| *g).unwrap_or(false)
+                    let is_group = ft.as_ref().map(|(_, _, g, _)| *g).unwrap_or(false)
                         || payload_is_group;
                     // Chỉ hiển thị, không gửi đi.
                     let alias_sender = if is_group {
@@ -2022,7 +2022,7 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                 let preview = api::preview_text(&m);
                 let tid_noti = tid.clone();
                 match found_thread {
-                    Some((tname, muted, t_group)) if !tname.trim().is_empty() => {
+                    Some((tname, muted, t_group, is_hidden)) if !tname.trim().is_empty() => {
                         if !muted {
                             system::notify_incoming(system::IncomingMessage {
                                 thread_id: tid_noti,
@@ -2033,17 +2033,21 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                                 mine: false,
                                 muted: false,
                                 active_thread: is_active_thread,
+                                hidden_conversation: is_hidden,
                             });
                         }
                     }
                     other => {
                         // Tra DB tên/mute trên worker pool để không bao giờ chặn UI thread.
                         spawn_bg(async move {
-                            let (mut tname, muted, t_group) = match other {
+                            let (mut tname, muted, t_group, is_hidden) = match other {
                                 Some(v) => v,
-                                None => {
-                                    (String::new(), api::is_thread_muted_in_db(&tid_noti), false)
-                                }
+                                None => (
+                                    String::new(),
+                                    api::is_thread_muted_in_db(&tid_noti),
+                                    false,
+                                    false,
+                                ),
                             };
                             if tname.trim().is_empty() {
                                 tname = api::thread_name_from_db(&tid_noti).unwrap_or_default();
@@ -2058,6 +2062,7 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                                     mine: false,
                                     muted: false,
                                     active_thread: is_active_thread,
+                                    hidden_conversation: is_hidden,
                                 });
                             }
                         });
@@ -2198,15 +2203,47 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                         return None;
                     }
                     let th = s.threads.iter().find(|t| t.id == tid);
-                    if th.is_some_and(|t| t.hidden || t.muted) {
+                    if th.is_some_and(|t| t.muted) {
                         return None;
                     }
-                    let name = th
-                        .map(|t| t.name.clone())
-                        .filter(|n| !n.trim().is_empty())
-                        .unwrap_or_else(|| m.sender.clone());
-                    let avatar = th.map(|t| t.avatar.clone()).unwrap_or_default();
-                    let prev = api::preview_text(&m);
+                    let is_hidden_th = th.is_some_and(|t| t.hidden || t.pin_protected);
+                    if is_hidden_th
+                        && s.shell_settings.effective_hidden_notify_mode()
+                            != crate::system::window_state::HiddenNotifyMode::AnonymousToast
+                    {
+                        return None;
+                    }
+                    let eff_priv = if is_hidden_th {
+                        crate::system::window_state::NotificationPrivacy::HideAll
+                    } else {
+                        s.shell_settings.effective_notification_privacy()
+                    };
+                    let lang = s.lang();
+                    let generic_body = crate::i18n::t(
+                        lang,
+                        "Bạn có tin nhắn mới",
+                        "You have a new message",
+                    )
+                    .to_string();
+                    let (name, avatar, prev) = match eff_priv {
+                        crate::system::window_state::NotificationPrivacy::HideAll => {
+                            ("Zalix".to_string(), String::new(), generic_body)
+                        }
+                        crate::system::window_state::NotificationPrivacy::HideContent => (
+                            th.map(|t| t.name.clone())
+                                .filter(|n| !n.trim().is_empty())
+                                .unwrap_or_else(|| m.sender.clone()),
+                            th.map(|t| t.avatar.clone()).unwrap_or_default(),
+                            generic_body,
+                        ),
+                        crate::system::window_state::NotificationPrivacy::Full => (
+                            th.map(|t| t.name.clone())
+                                .filter(|n| !n.trim().is_empty())
+                                .unwrap_or_else(|| m.sender.clone()),
+                            th.map(|t| t.avatar.clone()).unwrap_or_default(),
+                            api::preview_text(&m),
+                        ),
+                    };
                     let ttl = s.shell_settings.sidebar_bubble_ttl_ms;
                     s.push_or_promote_peek_bubble(tid.clone(), name, avatar, prev, ttl);
                     cx.notify();

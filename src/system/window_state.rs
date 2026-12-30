@@ -368,6 +368,104 @@ impl NavRailPosition {
     }
 }
 
+/// 3 mức quyền riêng tư cho thông báo tin nhắn mới.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationPrivacy {
+    /// Hiện đầy đủ tên người gửi/nhóm và nội dung tin nhắn.
+    #[default]
+    Full,
+    /// Chỉ ẩn nội dung ("Bạn có tin nhắn mới"), vẫn hiện tên người gửi/nhóm.
+    HideContent,
+    /// Ẩn cả tên và nội dung ("Zalix" / "Bạn có tin nhắn mới").
+    HideAll,
+}
+
+impl NotificationPrivacy {
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "full" => Some(Self::Full),
+            "hide_content" | "hidecontent" => Some(Self::HideContent),
+            "hide_all" | "hideall" => Some(Self::HideAll),
+            _ => None,
+        }
+    }
+}
+
+/// Vị trí của thanh danh sách hội thoại (Sidebar Island): 4 cạnh cửa sổ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarCorner {
+    /// Thanh dọc bên trái (mặc định).
+    #[default]
+    #[serde(alias = "full_height", alias = "top_left")]
+    Left,
+    /// Thanh dọc bên phải.
+    #[serde(alias = "top_right", alias = "bottom_right")]
+    Right,
+    /// Thanh ngang trên cùng.
+    Top,
+    /// Thanh ngang dưới cùng.
+    #[serde(alias = "bottom_left")]
+    Bottom,
+}
+
+impl SidebarCorner {
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "left" | "full_height" | "fullheight" | "full" | "top_left" | "topleft" => {
+                Some(Self::Left)
+            }
+            "right" | "top_right" | "topright" | "bottom_right" | "bottomright" => {
+                Some(Self::Right)
+            }
+            "top" => Some(Self::Top),
+            "bottom" | "bottom_left" | "bottomleft" => Some(Self::Bottom),
+            _ => None,
+        }
+    }
+
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+
+    pub fn is_right(self) -> bool {
+        matches!(self, Self::Right)
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(self, Self::Top)
+    }
+
+    pub fn is_bottom(self) -> bool {
+        matches!(self, Self::Bottom)
+    }
+}
+
+/// Chế độ báo tin kín đáo cho hội thoại ẩn có mã PIN.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HiddenNotifyMode {
+    /// Không báo gì cả.
+    #[default]
+    Off,
+    /// Chỉ hiện 1 chấm nhỏ tĩnh ở góc nút Cài đặt (không số đếm, không tên).
+    SettingsDot,
+    /// Bắn thông báo hệ thống ẩn danh (ép về `HideAll`: "Zalix" / "Bạn có tin nhắn mới").
+    AnonymousToast,
+}
+
+impl HiddenNotifyMode {
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "settings_dot" | "settingsdot" => Some(Self::SettingsDot),
+            "anonymous_toast" | "anonymoustoast" => Some(Self::AnonymousToast),
+            _ => None,
+        }
+    }
+}
+
 /// Tuỳ chọn shell + Thiết lập Zalux — file `shell-settings.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -382,6 +480,12 @@ pub struct ShellSettings {
     /// Vị trí thanh điều hướng chính (`left` | `right` | `bottom`).
     #[serde(default)]
     pub nav_rail_position: NavRailPosition,
+    /// Thu gọn thanh danh sách hội thoại chỉ còn cột avatar (~68px).
+    #[serde(default)]
+    pub sidebar_avatar_only: bool,
+    /// Vị trí 4 góc hoặc đầy chiều cao cho thanh chat bên (`full_height` | `top_left` | `top_right` | `bottom_left` | `bottom_right`).
+    #[serde(default)]
+    pub sidebar_corner: SidebarCorner,
     /// Ngôn ngữ hiển thị: `"vi"` | `"en"`.
     pub lang: String,
     /// Tỷ lệ hiển thị toàn bộ giao diện (%).
@@ -392,8 +496,32 @@ pub struct ShellSettings {
     pub send_on_enter: bool,
     /// Bắn desktop notification khi có tin nhắn mới.
     pub notifications: bool,
-    /// Ẩn nội dung tin nhắn trên thông báo hệ thống (chỉ hiện "Bạn có tin nhắn mới").
+    /// Ẩn nội dung tin nhắn trên thông báo hệ thống (cờ cũ, tương thích ngược với `notification_privacy`).
     pub notify_hide_preview: bool,
+    /// Mức quyền riêng tư thông báo: `full` | `hide_content` | `hide_all`.
+    #[serde(default)]
+    pub notification_privacy: NotificationPrivacy,
+    /// Cho phép báo tin nhắn mới từ hội thoại ẩn có mã PIN (cờ cũ, tương thích ngược với `hidden_notify_mode`).
+    #[serde(default)]
+    pub notify_hidden_conversations: bool,
+    /// Chế độ báo tin kín đáo cho hội thoại ẩn có mã PIN (`off` | `settings_dot` | `anonymous_toast`).
+    #[serde(default)]
+    pub hidden_notify_mode: HiddenNotifyMode,
+    /// Ẩn các hội thoại đã ẩn khỏi danh sách Thùng rác.
+    #[serde(default)]
+    pub hide_hidden_in_trash: bool,
+    /// Hiện hiệu ứng báo tin mới trên icon Kính lúp khi hội thoại ẩn có tin mới (mặc định `true` theo hành vi cũ).
+    #[serde(default = "default_true")]
+    pub hidden_search_indicator: bool,
+    /// Chế độ che giao diện kiểu ZaDark: ẩn ảnh đại diện & ảnh xem trước trong khung chat.
+    #[serde(default)]
+    pub privacy_hide_avatars: bool,
+    /// Chế độ che giao diện kiểu ZaDark: ẩn tên người gửi / nhóm / `@mention`.
+    #[serde(default)]
+    pub privacy_hide_names: bool,
+    /// Chế độ che giao diện kiểu ZaDark: ẩn nội dung tin nhắn và xem trước ở sidebar.
+    #[serde(default)]
+    pub privacy_hide_messages: bool,
     /// Hiện thông báo desktop ngay cả khi cửa sổ Zalux đang mở/focus.
     pub notify_when_focused: bool,
     /// Bấm X thì ẩn xuống tray thay vì thoát (chỉ áp dụng khi tray khả dụng).
@@ -503,12 +631,22 @@ impl Default for ShellSettings {
             oled_dark: false,
             glass_blur: true,
             nav_rail_position: NavRailPosition::Left,
+            sidebar_avatar_only: false,
+            sidebar_corner: SidebarCorner::Left,
             lang: "vi".into(),
             ui_zoom: Self::DEFAULT_ZOOM,
             font_family: "system".into(),
             send_on_enter: true,
             notifications: true,
             notify_hide_preview: false,
+            notification_privacy: NotificationPrivacy::Full,
+            notify_hidden_conversations: false,
+            hidden_notify_mode: HiddenNotifyMode::Off,
+            hide_hidden_in_trash: false,
+            hidden_search_indicator: true,
+            privacy_hide_avatars: false,
+            privacy_hide_names: false,
+            privacy_hide_messages: false,
             notify_when_focused: false,
             minimize_to_tray: true,
             start_minimized: false,
@@ -563,6 +701,26 @@ impl ShellSettings {
         Self::MIN_ZOOM, 90, Self::DEFAULT_ZOOM, 110, 125, 150,
     ];
 
+    /// Trả về mức riêng tư thông báo hiệu lực (tương thích ngược với cờ cũ `notify_hide_preview`).
+    pub fn effective_notification_privacy(&self) -> NotificationPrivacy {
+        match self.notification_privacy {
+            NotificationPrivacy::Full if self.notify_hide_preview => {
+                NotificationPrivacy::HideContent
+            }
+            other => other,
+        }
+    }
+
+    /// Trả về chế độ báo tin kín đáo hiệu lực cho hội thoại ẩn (tương thích ngược với `notify_hidden_conversations`).
+    pub fn effective_hidden_notify_mode(&self) -> HiddenNotifyMode {
+        match self.hidden_notify_mode {
+            HiddenNotifyMode::Off if self.notify_hidden_conversations => {
+                HiddenNotifyMode::AnonymousToast
+            }
+            other => other,
+        }
+    }
+
     /// Đếm số lớp bảo vệ riêng tư đang bật (0..=3).
     pub fn privacy_count(&self) -> usize {
         [self.hide_typing, self.hide_delivered, self.hide_seen]
@@ -585,6 +743,12 @@ impl ShellSettings {
                 | "send_on_enter"
                 | "notifications"
                 | "notify_hide_preview"
+                | "notify_hidden_conversations"
+                | "hide_hidden_in_trash"
+                | "hidden_search_indicator"
+                | "privacy_hide_avatars"
+                | "privacy_hide_names"
+                | "privacy_hide_messages"
                 | "notify_when_focused"
                 | "minimize_to_tray"
                 | "start_minimized"
@@ -600,6 +764,7 @@ impl ShellSettings {
                 | "allow_unencrypted_storage"
                 | "account_display_seen"
                 | "sidebar_collapsed"
+                | "sidebar_avatar_only"
                 | "sidebar_bubble_timer_bar"
                 | "screenshot_default_send"
                 | "screenshot_show_loupe"
@@ -612,7 +777,29 @@ impl ShellSettings {
                         "glass_blur" => out.glass_blur = b,
                         "send_on_enter" => out.send_on_enter = b,
                         "notifications" => out.notifications = b,
-                        "notify_hide_preview" => out.notify_hide_preview = b,
+                        "notify_hide_preview" => {
+                            out.notify_hide_preview = b;
+                            if b && out.notification_privacy == NotificationPrivacy::Full {
+                                out.notification_privacy = NotificationPrivacy::HideContent;
+                            } else if !b && out.notification_privacy == NotificationPrivacy::HideContent {
+                                out.notification_privacy = NotificationPrivacy::Full;
+                            }
+                        }
+                        "notify_hidden_conversations" => {
+                            out.notify_hidden_conversations = b;
+                            if b && out.hidden_notify_mode == HiddenNotifyMode::Off {
+                                out.hidden_notify_mode = HiddenNotifyMode::AnonymousToast;
+                            } else if !b
+                                && out.hidden_notify_mode == HiddenNotifyMode::AnonymousToast
+                            {
+                                out.hidden_notify_mode = HiddenNotifyMode::Off;
+                            }
+                        }
+                        "hide_hidden_in_trash" => out.hide_hidden_in_trash = b,
+                        "hidden_search_indicator" => out.hidden_search_indicator = b,
+                        "privacy_hide_avatars" => out.privacy_hide_avatars = b,
+                        "privacy_hide_names" => out.privacy_hide_names = b,
+                        "privacy_hide_messages" => out.privacy_hide_messages = b,
                         "notify_when_focused" => out.notify_when_focused = b,
                         "minimize_to_tray" => out.minimize_to_tray = b,
                         "start_minimized" => out.start_minimized = b,
@@ -627,6 +814,7 @@ impl ShellSettings {
                         "allow_unencrypted_storage" => out.allow_unencrypted_storage = b,
                         "account_display_seen" => out.account_display_seen = b,
                         "sidebar_collapsed" => out.sidebar_collapsed = b,
+                        "sidebar_avatar_only" => out.sidebar_avatar_only = b,
                         "sidebar_bubble_timer_bar" => out.sidebar_bubble_timer_bar = b,
                         "screenshot_default_send" => out.screenshot_default_send = b,
                         "screenshot_show_loupe" => out.screenshot_show_loupe = b,
@@ -646,6 +834,24 @@ impl ShellSettings {
                 "nav_rail_position" => {
                     if let Some(pos) = v.as_str().and_then(NavRailPosition::from_str_lossy) {
                         out.nav_rail_position = pos;
+                    }
+                }
+                "sidebar_corner" => {
+                    if let Some(c) = v.as_str().and_then(SidebarCorner::from_str_lossy) {
+                        out.sidebar_corner = c;
+                    }
+                }
+                "notification_privacy" => {
+                    if let Some(p) = v.as_str().and_then(NotificationPrivacy::from_str_lossy) {
+                        out.notification_privacy = p;
+                        out.notify_hide_preview = !matches!(p, NotificationPrivacy::Full);
+                    }
+                }
+                "hidden_notify_mode" => {
+                    if let Some(mode) = v.as_str().and_then(HiddenNotifyMode::from_str_lossy) {
+                        out.hidden_notify_mode = mode;
+                        out.notify_hidden_conversations =
+                            matches!(mode, HiddenNotifyMode::AnonymousToast);
                     }
                 }
                 "lang" => {
@@ -1635,12 +1841,22 @@ mod tests {
             oled_dark: false,
             glass_blur: true,
             nav_rail_position: NavRailPosition::Bottom,
+            sidebar_avatar_only: true,
+            sidebar_corner: SidebarCorner::Bottom,
             lang: "en".into(),
             ui_zoom: 135,
             font_family: "inter".into(),
             send_on_enter: false,
             notifications: false,
             notify_hide_preview: true,
+            notification_privacy: NotificationPrivacy::HideAll,
+            notify_hidden_conversations: true,
+            hidden_notify_mode: HiddenNotifyMode::SettingsDot,
+            hide_hidden_in_trash: true,
+            hidden_search_indicator: false,
+            privacy_hide_avatars: true,
+            privacy_hide_names: true,
+            privacy_hide_messages: true,
             notify_when_focused: true,
             minimize_to_tray: true,
             start_minimized: true,
@@ -1693,8 +1909,18 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 47);
+        assert_eq!(obj.len(), 57);
         assert_eq!(v["nav_rail_position"], "bottom");
+        assert_eq!(v["sidebar_avatar_only"], true);
+        assert_eq!(v["sidebar_corner"], "bottom");
+        assert_eq!(v["notification_privacy"], "hide_all");
+        assert_eq!(v["notify_hidden_conversations"], true);
+        assert_eq!(v["hidden_notify_mode"], "settings_dot");
+        assert_eq!(v["hide_hidden_in_trash"], true);
+        assert_eq!(v["hidden_search_indicator"], false);
+        assert_eq!(v["privacy_hide_avatars"], true);
+        assert_eq!(v["privacy_hide_names"], true);
+        assert_eq!(v["privacy_hide_messages"], true);
         // 5 trường mới (S5) serialize/deserialize chuẩn.
         assert_eq!(v["screenshot_default_send"], false);
         assert_eq!(v["screenshot_show_loupe"], false);

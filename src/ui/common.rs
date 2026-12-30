@@ -986,6 +986,64 @@ fn current_sticker_frame_idx(instance_key: &str, frame_count: usize) -> usize {
 
 /// Dựng ảnh đại diện tròn (hỗ trợ tải ảnh bất đồng bộ qua `media_cache` với khoá thống nhất `128px`
 /// giúp triệt tiêu hoàn toàn hiện tượng nhấp nháy/tải lại khi chuyển vùng hiển thị).
+/// Lớp phủ pill kính che gọn chữ (tên/xem trước) theo chế độ ZaDark; rê chuột sẽ tạm hiện rõ.
+pub fn privacy_mask_pill(radius: f32, bg: Hsla, pal: Palette) -> AnyElement {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .rounded(px(radius))
+        .bg(bg)
+        .border_1()
+        .border_color(pal.line_soft)
+        .hover(|s| s.opacity(0.0))
+        .into_any_element()
+}
+
+/// Lớp phủ tròn che ảnh đại diện theo chế độ ZaDark; rê chuột sẽ tạm hiện rõ.
+pub fn privacy_avatar_overlay(size_px: f32, pal: Palette) -> AnyElement {
+    let mut mask = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .rounded_full()
+        .bg(pal.elevated_bg)
+        .border_1()
+        .border_color(pal.specular_border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(|s| s.opacity(0.0));
+    if size_px >= 28.0 {
+        mask = mask.child(icon(IconKind::EyeOff, (size_px * 0.36).clamp(11.0, 18.0), pal.muted));
+    }
+    mask.into_any_element()
+}
+
+/// Lớp phủ che ảnh/video xem trước trong khung chat; rê chuột sẽ tạm hiện rõ.
+pub fn privacy_media_overlay(radius: f32, pal: Palette) -> AnyElement {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .rounded(px(radius))
+        .bg(pal.elevated_bg)
+        .border_1()
+        .border_color(pal.specular_border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(|s| s.opacity(0.0))
+        .child(icon(IconKind::EyeOff, 20.0, pal.muted))
+        .into_any_element()
+}
+
 pub fn render_avatar(
     store: &Entity<AppStore>,
     url: &str,
@@ -1055,6 +1113,11 @@ pub fn render_avatar(
         .flex_shrink_0()
         .size(px(size_px))
         .child(circle);
+
+    let hide_avatars = store.read(cx).shell_settings.privacy_hide_avatars;
+    if hide_avatars {
+        wrap = wrap.child(privacy_avatar_overlay(size_px, pal));
+    }
 
     if online {
         // Dùng bo góc bằng đúng nửa kích thước + bỏ BoxShadow blur để chấm xanh luôn tròn đều,

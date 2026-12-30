@@ -231,6 +231,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         update_ready,
         update_version,
         cloud_active,
+        show_hidden_dot,
     ) = {
         let s = store.read(cx);
         let pal = palette(&s.shell_settings.theme);
@@ -254,6 +255,9 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         let cloud_active = s.rail_tab == 0
             && chat_actions::resolve_cloud_id(s)
                 .is_some_and(|c| s.active.as_deref() == Some(c.as_str()));
+        let show_hidden_dot = s.shell_settings.effective_hidden_notify_mode()
+            == crate::system::window_state::HiddenNotifyMode::SettingsDot
+            && s.has_hidden_unread();
         (
             s.lang(),
             pal,
@@ -270,6 +274,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
             update_ready,
             update_version,
             cloud_active,
+            show_hidden_dot,
         )
     };
 
@@ -478,12 +483,15 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         pal,
         move |_, cx| match chat_actions::resolve_cloud_id(st_cloud.read(cx)) {
             Some(cid) => {
-                st_cloud.update(cx, |s, cx| {
-                    s.chat_menu = false;
-                    s.show_info = false;
-                    s.rail_tab = 0;
-                    cx.notify();
-                });
+                let locked = st_cloud.read(cx).is_thread_pin_locked(&cid);
+                if !locked {
+                    st_cloud.update(cx, |s, cx| {
+                        s.chat_menu = false;
+                        s.show_info = false;
+                        s.rail_tab = 0;
+                        cx.notify();
+                    });
+                }
                 chat_actions::select_thread(st_cloud.clone(), cid, cx);
             }
             None => st_cloud.update(cx, |s, cx| {
@@ -611,6 +619,19 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                         .border_2()
                         .border_color(pal.island_bg),
                 ),
+        );
+    } else if show_hidden_dot {
+        // Chấm nhỏ tĩnh ở góc nút Cài đặt khi hội thoại ẩn có tin mới (không số đếm, không tên).
+        btn_settings = btn_settings.child(
+            div()
+                .absolute()
+                .top(px(6.0))
+                .right(px(6.0))
+                .size(px(7.0))
+                .rounded_full()
+                .bg(pal.accent)
+                .border_1()
+                .border_color(pal.island_bg),
         );
     }
 

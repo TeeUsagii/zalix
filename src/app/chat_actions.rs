@@ -1327,21 +1327,12 @@ fn select_thread_inner(store: Entity<AppStore>, tid: String, scroll_bottom: bool
     if tid.is_empty() {
         return;
     }
-    let pin_locked = {
-        let s = store.read(cx);
-        s.threads
-            .iter()
-            .any(|th| th.id == tid && th.hidden && th.pin_protected)
-            && !s.unlocked_hidden.contains(&tid)
-    };
+    let pin_locked = store.read(cx).is_thread_pin_locked(&tid);
     if pin_locked {
         store.update(cx, |s, cx| {
-            let msg = i18n::t(
-                s.lang(),
-                "Hội thoại đang được khoá mã PIN",
-                "Conversation is locked with a PIN",
-            );
-            s.show_toast(msg, true, cx);
+            s.close_popovers();
+            s.unlock_pin_tid = Some(tid);
+            cx.notify();
         });
         return;
     }

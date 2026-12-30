@@ -952,6 +952,43 @@ impl RootShell {
             )
         };
 
+        if ctrl_or_cmd && shift && !mods.alt && key.eq_ignore_ascii_case("h") {
+            let (next_on, lang) = {
+                let s = self.store.read(cx);
+                let c = &s.shell_settings;
+                let any_on = c.privacy_hide_avatars
+                    || c.privacy_hide_names
+                    || c.privacy_hide_messages;
+                (!any_on, s.lang())
+            };
+            let patch = serde_json::json!({
+                "privacy_hide_avatars": next_on,
+                "privacy_hide_names": next_on,
+                "privacy_hide_messages": next_on,
+            });
+            system::SystemManager::update_shell_settings(patch.clone());
+            self.store.update(cx, |s, cx| {
+                s.shell_settings = s.shell_settings.merged_with_patch(&patch);
+                let msg = if next_on {
+                    crate::i18n::t(
+                        lang,
+                        "Đã bật chế độ che riêng tư (Ctrl+Shift+H)",
+                        "Privacy mask enabled (Ctrl+Shift+H)",
+                    )
+                } else {
+                    crate::i18n::t(
+                        lang,
+                        "Đã tắt chế độ che riêng tư",
+                        "Privacy mask disabled",
+                    )
+                };
+                s.show_toast(msg, false, cx);
+                cx.notify();
+            });
+            cx.stop_propagation();
+            return;
+        }
+
         if key == "escape" {
             if self.droplet_dragging {
                 self.cancel_droplet_drag(cx);
@@ -1826,18 +1863,33 @@ impl Render for RootShell {
         let call_bar = call::render_call_bar(&self.store, window, cx);
 
         let has_call_bar = call_bar.is_some();
-        let rail_pos = self.store.read(cx).shell_settings.nav_rail_position;
+        let (rail_pos, sidebar_avatar_only, sidebar_corner) = {
+            let cfg = &self.store.read(cx).shell_settings;
+            (
+                cfg.nav_rail_position,
+                cfg.sidebar_avatar_only,
+                cfg.sidebar_corner,
+            )
+        };
         let is_rail_left = !is_mobile
             && rail_pos == crate::system::window_state::NavRailPosition::Left;
         let is_rail_right = !is_mobile
             && rail_pos == crate::system::window_state::NavRailPosition::Right;
         let is_rail_bottom = !is_mobile
             && rail_pos == crate::system::window_state::NavRailPosition::Bottom;
-        let bottom_dock_reserve = if is_rail_bottom {
+        let is_sb_horiz = !is_mobile && sidebar_corner.is_horizontal() && rail_tab == 0;
+        let is_sb_top = !is_mobile && sidebar_corner.is_top() && rail_tab == 0;
+        let is_sb_bottom = !is_mobile && sidebar_corner.is_bottom() && rail_tab == 0;
+        let is_sb_right = !is_mobile && sidebar_corner.is_right();
+        let bottom_dock_reserve = (if is_rail_bottom {
             rail::BOTTOM_DOCK_HEIGHT + 12.0
         } else {
             0.0
-        };
+        }) + (if is_sb_horiz {
+            sidebar::HORIZONTAL_SIDEBAR_H + theme::GLASS_METRICS.island_gap
+        } else {
+            0.0
+        });
         let stage_h_f32 = (vh as f32
             - if needs_csd { 34.0 } else { 0.0 }
             - if has_call_bar { 44.0 } else { 0.0 }
@@ -1936,9 +1988,16 @@ impl Render for RootShell {
             theme::GLASS_METRICS.island_gap
         };
         let rail_w = theme::GLASS_METRICS.rail_width;
-        let sb_w = sidebar::compute_sidebar_width(is_compact, eff_vw);
-        let nav_panel_w = if is_rail_left {
+        let sb_w = if !is_mobile && sidebar_avatar_only && rail_tab == 0 {
+            sidebar::AVATAR_ONLY_SIDEBAR_W
+        } else {
+            sidebar::compute_sidebar_width(is_compact, eff_vw)
+        };
+        let nav_includes_rail = is_rail_left && !is_sb_right && !is_sb_horiz;
+        let nav_panel_w = if nav_includes_rail {
             rail_w + island_gap + sb_w
+        } else if is_sb_horiz {
+            0.0
         } else {
             sb_w
         };
@@ -1968,9 +2027,19 @@ impl Render for RootShell {
             })
             .overflow_hidden();
 
-        if show_docked_nav {
+        // Khi Sidebar đặt ở Phải / Trên cùng / Dưới cùng mà Rail vẫn ở trái:
+        // gắn Rail độc lập sát mép trái trước vùng trung tâm.
+        if is_rail_left && (is_sb_right || is_sb_horiz) {
+            body = body.child(rail::render_rail(&self.store, window, cx));
+        }
+
+        let mut docked_nav_el: Option<gpui::AnyElement> = if show_docked_nav && !is_sb_horiz {
             let nav_w = nav_panel_w * dock_p;
-            let shift_x = -nav_panel_w * (1.0 - dock_p);
+            let shift_x = if is_sb_right {
+                0.0
+            } else {
+                -nav_panel_w * (1.0 - dock_p)
+            };
             let nav_docked = div()
                 .id("desktop-nav-docked")
                 .w(px(nav_w))
@@ -2017,12 +2086,20 @@ impl Render for RootShell {
                         .flex()
                         .flex_row()
                         .gap(px(island_gap))
-                        .when(is_rail_left, |d| {
+                        .when(nav_includes_rail, |d| {
                             d.child(rail::render_rail(&self.store, window, cx))
                         })
                         .child(self.sidebar.clone()),
                 );
-            body = body.child(nav_docked);
+            Some(nav_docked.into_any_element())
+        } else {
+            None
+        };
+
+        if !is_sb_right && !is_sb_horiz {
+            if let Some(el) = docked_nav_el.take() {
+                body = body.child(el);
+            }
         }
 
         let mut main_stage = div()
@@ -2243,8 +2320,30 @@ impl Render for RootShell {
                     .into_any_element()
             };
             body = body.child(pane_el);
+        } else if is_sb_horiz {
+            let mut center_col = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap(px(island_gap))
+                .overflow_hidden();
+            if is_sb_top && show_docked_nav {
+                center_col = center_col.child(self.sidebar.clone());
+            }
+            center_col = center_col.child(main_stage.min_h(px(0.0)));
+            if is_sb_bottom && show_docked_nav {
+                center_col = center_col.child(self.sidebar.clone());
+            }
+            body = body.child(center_col);
         } else {
             body = body.child(main_stage);
+        }
+        if is_sb_right {
+            if let Some(el) = docked_nav_el.take() {
+                body = body.child(el);
+            }
         }
         if is_rail_right {
             body = body.child(rail::render_rail(&self.store, window, cx));
@@ -2367,7 +2466,7 @@ impl Render for RootShell {
                         spread_radius: px(0.0),
                         inset: false,
                     }])
-                    .when(is_rail_left, |d| {
+                    .when(nav_includes_rail, |d| {
                         d.child(rail::render_rail(&self.store, window, cx))
                     })
                     .child(self.sidebar.clone());
@@ -2759,6 +2858,13 @@ impl Render for RootShell {
                 + 92.0;
             let left_px = if is_mobile {
                 10.0
+            } else if is_sb_right {
+                let right_rail_w = if is_rail_right {
+                    rail_w + island_gap
+                } else {
+                    0.0
+                };
+                (eff_vw as f32 - outer_pad - right_rail_w - sb_w + 10.0).max(10.0)
             } else if is_rail_left {
                 outer_pad + rail_w + island_gap + 10.0
             } else {

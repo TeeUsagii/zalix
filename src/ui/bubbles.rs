@@ -2197,9 +2197,22 @@ pub fn render_message_row(
                 open_bubble_menu(&st_ctx, msg_idx, ev, cx);
             });
 
+            let (priv_hide_avatars, priv_hide_names, priv_hide_msgs) = {
+                let cfg = &store.read(cx).shell_settings;
+                (
+                    cfg.privacy_hide_avatars,
+                    cfg.privacy_hide_names,
+                    cfg.privacy_hide_messages,
+                )
+            };
+            let mask_media_now =
+                priv_hide_avatars && !is_row_hovered && (is_media_only || is_has_media);
+            let mask_body_now = priv_hide_msgs && !is_row_hovered && !is_recalled && !is_sticker_row;
+
+            let mut content_wrap = div().relative().w_full().flex().flex_col();
             if !is_masked_hidden {
                 if let Some(q) = quote {
-                    bubble_box = bubble_box.child(render_quote_block(
+                    content_wrap = content_wrap.child(render_quote_block(
                         store,
                         q,
                         msg.mine,
@@ -2210,7 +2223,43 @@ pub fn render_message_row(
                     ));
                 }
             }
-            bubble_box = bubble_box.child(body_el);
+            content_wrap = content_wrap.child(body_el);
+            if mask_media_now {
+                content_wrap = content_wrap.child(crate::ui::common::privacy_media_overlay(
+                    GLASS_RADII.bubble,
+                    pal,
+                ));
+            } else if mask_body_now {
+                let mask_bg = if *mine {
+                    pal.mine
+                } else if pal.is_dark {
+                    pal.elevated_bg
+                } else {
+                    pal.surface
+                };
+                content_wrap = content_wrap.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .rounded(px(8.0))
+                        .bg(mask_bg)
+                        .flex()
+                        .items_center()
+                        .px(px(2.0))
+                        .child(
+                            div()
+                                .h(px(10.0))
+                                .w(px(76.0))
+                                .max_w_full()
+                                .rounded_full()
+                                .bg(pal.interactive_active),
+                        ),
+                );
+            }
+            bubble_box = bubble_box.child(content_wrap);
             let show_footer = *last_of_group
                 || msg.starred
                 || msg.failed
@@ -2445,6 +2494,7 @@ pub fn render_message_row(
                     pal.muted
                 };
                 let mut name_lbl = div()
+                    .relative()
                     .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(sender_color)
@@ -2452,7 +2502,14 @@ pub fn render_message_row(
                         d.px(px(6.0)).rounded_full().bg(pal.surface)
                             .when(!(sign_admin_msg && is_admin), |d| d.text_color(pal.text2))
                     })
-                    .child(sname);
+                    .child(sname)
+                    .when(priv_hide_names && !is_row_hovered, |d| {
+                        d.child(crate::ui::common::privacy_mask_pill(
+                            5.0,
+                            pal.elevated_bg,
+                            pal,
+                        ))
+                    });
                 if person_opt.is_some() {
                     let hov_col = pal.accent_fg;
                     name_lbl = name_lbl.hover(move |s| s.text_color(hov_col));

@@ -1585,14 +1585,23 @@ impl ChatPaneView {
                     .flex()
                     .flex_col()
                     .gap(px(1.0))
-                    .child(
+                    .child({
+                        let priv_hide_names = self.store.read(cx).shell_settings.privacy_hide_names;
                         div()
+                            .relative()
                             .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.text)
                             .truncate()
-                            .child(title),
-                    )
+                            .child(title)
+                            .when(priv_hide_names, |d| {
+                                d.child(crate::ui::common::privacy_mask_pill(
+                                    6.0,
+                                    pal.elevated_bg,
+                                    pal,
+                                ))
+                            })
+                    })
                     .when(!sub.is_empty(), |el| {
                         el.child(
                             div()

@@ -10,7 +10,7 @@ exclude = [
 
 [package]
 name = "zalix"
-version = "1.6.5"
+version = "1.6.6"
 edition = "2021"
 description = "Zalix - native desktop client for Zalo (Floating Glass fork of todo-laterx/zalux-r)"
 license = "GPL-3.0-only"

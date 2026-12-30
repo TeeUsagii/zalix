@@ -19,7 +19,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::json;
 
-use super::window_state::{self, ShellSettings};
+use super::window_state::{self, HiddenNotifyMode, NotificationPrivacy, ShellSettings};
 use super::{EventTx, IncomingMessage};
 
 #[cfg(target_os = "linux")]
@@ -72,6 +72,11 @@ impl FilterState {
         if !cfg.notifications || msg.mine || msg.muted || (focused && !cfg.notify_when_focused) {
             return None;
         }
+        if msg.hidden_conversation
+            && cfg.effective_hidden_notify_mode() != HiddenNotifyMode::AnonymousToast
+        {
+            return None;
+        }
         let body = notification_body(msg);
         if body.is_empty() && msg.thread_name.is_empty() && msg.sender.is_empty() {
             return None;
@@ -106,15 +111,31 @@ impl FilterState {
         let since = now_ms.saturating_sub(last_fire);
 
         let lang = crate::i18n::Lang::from_code(&cfg.lang);
+        let privacy = if msg.hidden_conversation {
+            // Hội thoại ẩn có mã PIN luôn ép về mức HideAll để không bao giờ rò rỉ tên hay nội dung.
+            NotificationPrivacy::HideAll
+        } else {
+            cfg.effective_notification_privacy()
+        };
 
         if since >= THREAD_COOLDOWN_MS {
             self.thread_last_fire.insert(msg.thread_id.clone(), now_ms);
             self.thread_pending.insert(msg.thread_id.clone(), 0);
-            let title = notification_title_for(msg, lang);
-            let shown_body = if cfg.notify_hide_preview {
-                crate::i18n::t(lang, "Bạn có tin nhắn mới", "You have a new message").to_string()
-            } else {
-                body_or_fallback(&body, lang)
+            let (title, shown_body) = match privacy {
+                NotificationPrivacy::Full => (
+                    notification_title_for(msg, lang),
+                    body_or_fallback(&body, lang),
+                ),
+                NotificationPrivacy::HideContent => (
+                    notification_title_for(msg, lang),
+                    crate::i18n::t(lang, "Bạn có tin nhắn mới", "You have a new message")
+                        .to_string(),
+                ),
+                NotificationPrivacy::HideAll => (
+                    "Zalix".to_string(),
+                    crate::i18n::t(lang, "Bạn có tin nhắn mới", "You have a new message")
+                        .to_string(),
+                ),
             };
             return Some(NotificationRequest {
                 title,
@@ -138,7 +159,11 @@ impl FilterState {
             self.thread_summary_fire
                 .insert(msg.thread_id.clone(), now_ms);
             self.thread_pending.insert(msg.thread_id.clone(), 0);
-            let title = notification_title_for(msg, lang);
+            let title = if privacy == NotificationPrivacy::HideAll {
+                "Zalix".to_string()
+            } else {
+                notification_title_for(msg, lang)
+            };
             let summary_body = if lang.is_en() {
                 format!("{n} new messages")
             } else {
@@ -359,6 +384,11 @@ fn should_play_incoming_sound(
     now: i64,
 ) -> bool {
     if !cfg.sound || msg.mine || msg.muted {
+        return false;
+    }
+    if msg.hidden_conversation
+        && cfg.effective_hidden_notify_mode() != HiddenNotifyMode::AnonymousToast
+    {
         return false;
     }
     // Đang trò chuyện ngay trong hội thoại này khi cửa sổ đang focus thì không kêu
@@ -948,6 +978,7 @@ mod tests {
             mine: false,
             muted: false,
             active_thread: false,
+            hidden_conversation: false,
         }
     }
 
@@ -963,6 +994,7 @@ mod tests {
             mine: false,
             muted: false,
             active_thread: false,
+            hidden_conversation: false,
         };
         let req = st
             .decide(&cfg(), false, &gm, 1_000_000)
@@ -991,6 +1023,7 @@ mod tests {
             mine: false,
             muted: false,
             active_thread: false,
+            hidden_conversation: false,
         };
         let req = st
             .decide(&cfg(), false, &gm, 2_000_000)

@@ -2710,6 +2710,13 @@ impl SettingsModalView {
         let st_rail_left = self.store.clone();
         let st_rail_right = self.store.clone();
         let st_rail_bottom = self.store.clone();
+        let cur_sb_av_only = cfg.sidebar_avatar_only;
+        let cur_sb_corner = cfg.sidebar_corner;
+        let st_sb_av_only = self.store.clone();
+        let st_sbc_left = self.store.clone();
+        let st_sbc_right = self.store.clone();
+        let st_sbc_top = self.store.clone();
+        let st_sbc_bottom = self.store.clone();
         let cur_oled_dark = cfg.oled_dark;
         let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
@@ -2904,6 +2911,99 @@ impl SettingsModalView {
                             apply_shell_patch(
                                 &st_rail_bottom,
                                 json!({ "nav_rail_position": "bottom" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                ],
+            ))
+            // 2d. Sidebar chỉ hiện avatar (~68px)
+            .child(grouped_toggle_row(
+                "set-sidebar-avatar-only",
+                IconKind::Users,
+                t(lang, "Sidebar chỉ hiện avatar", "Avatar-only sidebar"),
+                t(
+                    lang,
+                    "Thu gọn danh sách chat về cột avatar gọn (~68px), ẩn tên & dòng xem trước",
+                    "Collapse chat list to a compact ~68px avatar column",
+                ),
+                cur_sb_av_only,
+                false,
+                true,
+                pal,
+                move |next, window, cx| {
+                    apply_shell_patch(
+                        &st_sb_av_only,
+                        json!({ "sidebar_avatar_only": next }),
+                        Some(window),
+                        cx,
+                    );
+                },
+            ))
+            // 2e. Vị trí thanh chat bên (Trái / Phải / Trên cùng / Dưới cùng)
+            .child(grouped_seg_row(
+                IconKind::Sliders,
+                t(lang, "Vị trí thanh chat bên", "Chat list position"),
+                true,
+                pal,
+                None,
+                vec![
+                    seg_btn(
+                        "set-sbc-left",
+                        None,
+                        t(lang, "Trái", "Left"),
+                        cur_sb_corner == crate::system::window_state::SidebarCorner::Left,
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_sbc_left,
+                                json!({ "sidebar_corner": "left" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                    seg_btn(
+                        "set-sbc-right",
+                        None,
+                        t(lang, "Phải", "Right"),
+                        cur_sb_corner == crate::system::window_state::SidebarCorner::Right,
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_sbc_right,
+                                json!({ "sidebar_corner": "right" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                    seg_btn(
+                        "set-sbc-top",
+                        None,
+                        t(lang, "Trên cùng", "Top"),
+                        cur_sb_corner == crate::system::window_state::SidebarCorner::Top,
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_sbc_top,
+                                json!({ "sidebar_corner": "top" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                    seg_btn(
+                        "set-sbc-bottom",
+                        None,
+                        t(lang, "Dưới cùng", "Bottom"),
+                        cur_sb_corner == crate::system::window_state::SidebarCorner::Bottom,
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_sbc_bottom,
+                                json!({ "sidebar_corner": "bottom" }),
                                 Some(window),
                                 cx,
                             );
@@ -3963,23 +4063,168 @@ impl SettingsModalView {
                     apply_shell_patch(&st_noti, json!({ "notifications": v }), Some(window), cx);
                 },
             ))
+            .child({
+                let cur_priv = cfg.effective_notification_privacy();
+                let st_np_full = self.store.clone();
+                let st_np_cnt = self.store.clone();
+                let st_np_all = self.store.clone();
+                let desc = match cur_priv {
+                    crate::system::window_state::NotificationPrivacy::Full => t(
+                        lang,
+                        "Hiện tên người gửi/nhóm và nội dung tin nhắn",
+                        "Show sender/group name and message content",
+                    ),
+                    crate::system::window_state::NotificationPrivacy::HideContent => t(
+                        lang,
+                        "Hiện tên người gửi/nhóm, ẩn nội dung thành \"Bạn có tin nhắn mới\"",
+                        "Show sender/group name, hide content as \"You have a new message\"",
+                    ),
+                    crate::system::window_state::NotificationPrivacy::HideAll => t(
+                        lang,
+                        "Chỉ hiện \"Zalix · Bạn có tin nhắn mới\", không lộ tên hay nội dung",
+                        "Show \"Zalix · You have a new message\" only, hiding name & content",
+                    ),
+                };
+                div()
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .border_t_1()
+                    .border_color(pal.line_soft)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(
+                                        div()
+                                            .size(px(30.0))
+                                            .rounded(px(9.0))
+                                            .bg(pal.interactive_bg)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icon(IconKind::EyeOff, 15.0, pal.text2)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(1.5))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(pal.text)
+                                                    .child(t(
+                                                        lang,
+                                                        "Mức riêng tư thông báo",
+                                                        "Notification privacy",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.5))
+                                                    .text_color(pal.muted)
+                                                    .child(desc),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .p(px(3.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.control_track)
+                                    .border_1()
+                                    .border_color(pal.specular_border)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .child(seg_btn(
+                                        "set-noti-priv-full",
+                                        None,
+                                        t(lang, "Đầy đủ", "Full"),
+                                        cur_priv
+                                            == crate::system::window_state::NotificationPrivacy::Full,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_np_full,
+                                                json!({ "notification_privacy": "full" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .child(seg_btn(
+                                        "set-noti-priv-content",
+                                        None,
+                                        t(lang, "Ẩn nội dung", "Hide content"),
+                                        cur_priv
+                                            == crate::system::window_state::NotificationPrivacy::HideContent,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_np_cnt,
+                                                json!({ "notification_privacy": "hide_content" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .child(seg_btn(
+                                        "set-noti-priv-all",
+                                        None,
+                                        t(lang, "Ẩn tất cả", "Hide all"),
+                                        cur_priv
+                                            == crate::system::window_state::NotificationPrivacy::HideAll,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_np_all,
+                                                json!({ "notification_privacy": "hide_all" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                            ),
+                    )
+            })
             .child(grouped_toggle_row(
-                "set-notify-hide",
-                IconKind::EyeOff,
-                t(lang, "Ẩn nội dung trên thông báo", "Hide message preview"),
+                "set-notify-hidden-convs",
+                IconKind::Lock,
                 t(
                     lang,
-                    "Chỉ hiện tên người gửi để bảo mật màn hình",
-                    "Show sender name only for screen privacy",
+                    "Toast ẩn danh cho hội thoại ẩn (mã PIN)",
+                    "Anonymous toast for hidden PIN chats",
                 ),
-                cfg.notify_hide_preview,
+                t(
+                    lang,
+                    "Báo tin mới từ hội thoại ẩn nhưng luôn giấu tên và nội dung (chỉ hiện Zalix)",
+                    "Alert for hidden chats while always hiding sender name and content",
+                ),
+                cfg.effective_hidden_notify_mode()
+                    == crate::system::window_state::HiddenNotifyMode::AnonymousToast,
                 !cfg.notifications,
                 true,
                 pal,
                 move |v, window, cx| {
                     apply_shell_patch(
                         &st_preview,
-                        json!({ "notify_hide_preview": v }),
+                        json!({
+                            "hidden_notify_mode": if v { "anonymous_toast" } else { "off" }
+                        }),
                         Some(window),
                         cx,
                     );
@@ -4844,6 +5089,407 @@ impl SettingsModalView {
                     apply_shell_patch(&st_seen, json!({ "hide_seen": v }), Some(window), cx);
                 },
             ))
+            // --- Nhóm thông báo 3 mức + hội thoại ẩn PIN ---
+            .child(
+                div()
+                    .mt(px(8.0))
+                    .child(section_title(
+                        t(
+                            lang,
+                            "Quyền riêng tư thông báo",
+                            "Notification privacy",
+                        ),
+                        pal,
+                    )),
+            )
+            .child({
+                let cur_priv = cfg.effective_notification_privacy();
+                let st_p_full = self.store.clone();
+                let st_p_cnt = self.store.clone();
+                let st_p_all = self.store.clone();
+                let desc = match cur_priv {
+                    crate::system::window_state::NotificationPrivacy::Full => t(
+                        lang,
+                        "Hiện tên người gửi/nhóm và nội dung tin nhắn",
+                        "Show sender/group name and message content",
+                    ),
+                    crate::system::window_state::NotificationPrivacy::HideContent => t(
+                        lang,
+                        "Hiện tên người gửi/nhóm, ẩn nội dung thành \"Bạn có tin nhắn mới\"",
+                        "Show sender/group name, hide content as \"You have a new message\"",
+                    ),
+                    crate::system::window_state::NotificationPrivacy::HideAll => t(
+                        lang,
+                        "Chỉ hiện \"Zalix · Bạn có tin nhắn mới\", không lộ tên hay nội dung",
+                        "Show \"Zalix · You have a new message\" only, hiding name & content",
+                    ),
+                };
+                div()
+                    .w_full()
+                    .p(px(12.0))
+                    .rounded(px(GLASS_RADII.card))
+                    .bg(pal.elevated_bg)
+                    .border_1()
+                    .border_color(pal.specular_border)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.text)
+                                    .child(t(
+                                        lang,
+                                        "Hiển thị thông báo",
+                                        "Notification detail",
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .p(px(3.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.control_track)
+                                    .border_1()
+                                    .border_color(pal.specular_border)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .child(seg_btn(
+                                        "priv-noti-full",
+                                        None,
+                                        t(lang, "Đầy đủ", "Full"),
+                                        cur_priv
+                                            == crate::system::window_state::NotificationPrivacy::Full,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_p_full,
+                                                json!({ "notification_privacy": "full" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .child(seg_btn(
+                                        "priv-noti-content",
+                                        None,
+                                        t(lang, "Ẩn nội dung", "Hide content"),
+                                        cur_priv
+                                            == crate::system::window_state::NotificationPrivacy::HideContent,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_p_cnt,
+                                                json!({ "notification_privacy": "hide_content" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .child(seg_btn(
+                                        "priv-noti-all",
+                                        None,
+                                        t(lang, "Ẩn tất cả", "Hide all"),
+                                        cur_priv
+                                            == crate::system::window_state::NotificationPrivacy::HideAll,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_p_all,
+                                                json!({ "notification_privacy": "hide_all" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .child(desc),
+                    )
+            })
+            // --- Nhóm Hội thoại ẩn (mã PIN) linh hoạt ---
+            .child(
+                div()
+                    .mt(px(8.0))
+                    .child(section_title(
+                        t(
+                            lang,
+                            "Hội thoại ẩn (mã PIN)",
+                            "Hidden conversations (PIN)",
+                        ),
+                        pal,
+                    )),
+            )
+            .child({
+                let cur_hmode = cfg.effective_hidden_notify_mode();
+                let st_hm_off = self.store.clone();
+                let st_hm_dot = self.store.clone();
+                let st_hm_toast = self.store.clone();
+                let hdesc = match cur_hmode {
+                    crate::system::window_state::HiddenNotifyMode::Off => t(
+                        lang,
+                        "Im lặng hoàn toàn — không hiện thông báo hay chấm báo tin mới",
+                        "Completely silent — no toast or indicator dot",
+                    ),
+                    crate::system::window_state::HiddenNotifyMode::SettingsDot => t(
+                        lang,
+                        "Chỉ hiện 1 chấm nhỏ tĩnh ở góc nút Cài đặt (không số đếm, không tên)",
+                        "Show only a quiet static dot on Settings (no count, no name)",
+                    ),
+                    crate::system::window_state::HiddenNotifyMode::AnonymousToast => t(
+                        lang,
+                        "Bắn thông báo ẩn danh \"Zalix · Bạn có tin nhắn mới\"; mở lại vẫn cần nhập PIN",
+                        "Send anonymous \"Zalix · You have a new message\" toast; PIN still required",
+                    ),
+                };
+                div()
+                    .w_full()
+                    .p(px(12.0))
+                    .rounded(px(GLASS_RADII.card))
+                    .bg(pal.elevated_bg)
+                    .border_1()
+                    .border_color(pal.specular_border)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.text)
+                                    .child(t(
+                                        lang,
+                                        "Báo tin kín đáo",
+                                        "Discreet alert mode",
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .p(px(3.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.control_track)
+                                    .border_1()
+                                    .border_color(pal.specular_border)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .child(seg_btn(
+                                        "priv-hmode-off",
+                                        None,
+                                        t(lang, "Tắt", "Off"),
+                                        cur_hmode
+                                            == crate::system::window_state::HiddenNotifyMode::Off,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_hm_off,
+                                                json!({ "hidden_notify_mode": "off" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .child(seg_btn(
+                                        "priv-hmode-dot",
+                                        None,
+                                        t(lang, "Chấm ở Cài đặt", "Settings dot"),
+                                        cur_hmode
+                                            == crate::system::window_state::HiddenNotifyMode::SettingsDot,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_hm_dot,
+                                                json!({ "hidden_notify_mode": "settings_dot" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .child(seg_btn(
+                                        "priv-hmode-toast",
+                                        None,
+                                        t(lang, "Toast ẩn danh", "Anonymous toast"),
+                                        cur_hmode
+                                            == crate::system::window_state::HiddenNotifyMode::AnonymousToast,
+                                        pal,
+                                        move |window, cx| {
+                                            apply_shell_patch(
+                                                &st_hm_toast,
+                                                json!({ "hidden_notify_mode": "anonymous_toast" }),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .child(hdesc),
+                    )
+            })
+            .child({
+                let st_htr = self.store.clone();
+                toggle_row(
+                    "priv-hide-hidden-in-trash",
+                    IconKind::Trash,
+                    t(
+                        lang,
+                        "Ẩn hội thoại đã ẩn khỏi Thùng rác",
+                        "Hide hidden chats from Trash",
+                    ),
+                    t(
+                        lang,
+                        "Loại bỏ hội thoại đang ẩn khỏi danh sách trong tab Thùng rác",
+                        "Exclude hidden conversations from the Trash list",
+                    ),
+                    cfg.hide_hidden_in_trash,
+                    false,
+                    pal,
+                    move |v, window, cx| {
+                        apply_shell_patch(
+                            &st_htr,
+                            json!({ "hide_hidden_in_trash": v }),
+                            Some(window),
+                            cx,
+                        );
+                    },
+                )
+            })
+            .child({
+                let st_hsi = self.store.clone();
+                toggle_row(
+                    "priv-hidden-search-indicator",
+                    IconKind::Search,
+                    t(
+                        lang,
+                        "Hiệu ứng báo tin trên icon Kính lúp",
+                        "Search icon unread indicator",
+                    ),
+                    t(
+                        lang,
+                        "Tắt để không hiện hiệu ứng màu trên ô Tìm kiếm khi hội thoại ẩn có tin mới",
+                        "Turn off to prevent any highlight on Search when hidden chats receive messages",
+                    ),
+                    cfg.hidden_search_indicator,
+                    false,
+                    pal,
+                    move |v, window, cx| {
+                        apply_shell_patch(
+                            &st_hsi,
+                            json!({ "hidden_search_indicator": v }),
+                            Some(window),
+                            cx,
+                        );
+                    },
+                )
+            })
+            // --- Nhóm Chế độ riêng tư kiểu ZaDark ---
+            .child(
+                div()
+                    .mt(px(8.0))
+                    .child(section_title(
+                        t(
+                            lang,
+                            "Chế độ riêng tư (kiểu ZaDark · Ctrl+Shift+H)",
+                            "Screen privacy masks (ZaDark style · Ctrl+Shift+H)",
+                        ),
+                        pal,
+                    )),
+            )
+            .child({
+                let st_av = self.store.clone();
+                toggle_row(
+                    "priv-hide-avatars",
+                    IconKind::Image,
+                    t(lang, "Ẩn hình đại diện & ảnh", "Hide avatars & media"),
+                    t(
+                        lang,
+                        "Che ảnh đại diện ở danh sách, tiêu đề và ảnh xem trước trong khung chat (rê chuột để xem tạm)",
+                        "Mask avatars and chat media previews (hover to temporarily reveal)",
+                    ),
+                    cfg.privacy_hide_avatars,
+                    false,
+                    pal,
+                    move |v, window, cx| {
+                        apply_shell_patch(
+                            &st_av,
+                            json!({ "privacy_hide_avatars": v }),
+                            Some(window),
+                            cx,
+                        );
+                    },
+                )
+            })
+            .child({
+                let st_nm = self.store.clone();
+                toggle_row(
+                    "priv-hide-names",
+                    IconKind::Users,
+                    t(lang, "Ẩn tên người & nhóm", "Hide names & group titles"),
+                    t(
+                        lang,
+                        "Che tên ở danh sách chat, thanh tiêu đề và tên người gửi trong nhóm (rê chuột để xem tạm)",
+                        "Mask conversation names, header title, and group sender names (hover to reveal)",
+                    ),
+                    cfg.privacy_hide_names,
+                    false,
+                    pal,
+                    move |v, window, cx| {
+                        apply_shell_patch(
+                            &st_nm,
+                            json!({ "privacy_hide_names": v }),
+                            Some(window),
+                            cx,
+                        );
+                    },
+                )
+            })
+            .child({
+                let st_ms = self.store.clone();
+                toggle_row(
+                    "priv-hide-messages",
+                    IconKind::EyeOff,
+                    t(lang, "Ẩn nội dung tin nhắn", "Hide message content"),
+                    t(
+                        lang,
+                        "Che dòng xem trước ở sidebar và nội dung bong bóng tin nhắn, vẫn giữ giờ gửi (rê chuột để đọc)",
+                        "Mask sidebar previews and message bubbles while keeping timestamps (hover to read)",
+                    ),
+                    cfg.privacy_hide_messages,
+                    false,
+                    pal,
+                    move |v, window, cx| {
+                        apply_shell_patch(
+                            &st_ms,
+                            json!({ "privacy_hide_messages": v }),
+                            Some(window),
+                            cx,
+                        );
+                    },
+                )
+            })
             .child(account_seen_toggle);
 
         if is_wide {

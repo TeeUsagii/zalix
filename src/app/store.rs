@@ -101,6 +101,8 @@ pub struct AppStore {
     pub add_to_group_for: Option<String>,
     pub confirm_thread_act: Option<(String, String, String)>,
     pub hide_conv_for: Option<(String, String)>,
+    /// Hội thoại đang khoá mã PIN chờ người dùng nhập PIN để mở khoá.
+    pub unlock_pin_tid: Option<String>,
     pub unlocked_hidden: HashSet<String>,
     pub pin_check_query: String,
     pub pin_check_gen: u64,
@@ -436,6 +438,7 @@ impl AppStore {
             add_to_group_for: None,
             confirm_thread_act: None,
             hide_conv_for: None,
+            unlock_pin_tid: None,
             unlocked_hidden: HashSet::new(),
             pin_check_query: String::new(),
             pin_check_gen: 0,
@@ -1268,6 +1271,7 @@ impl AppStore {
         self.forward_for = None;
         self.forward_batch = None;
         self.forward_media = None;
+        self.unlock_pin_tid = None;
         self.forward_search.clear();
         self.saved_files.clear();
         self.downloading_files.clear();
@@ -1445,6 +1449,14 @@ impl AppStore {
 
     pub fn has_hidden_unread(&self) -> bool {
         self.threads.iter().any(|t| t.hidden && t.unread > 0)
+    }
+
+    /// Kiểm tra hội thoại có đang bị ẩn & khoá bằng mã PIN (chưa mở khoá trong phiên hiện tại) không.
+    pub fn is_thread_pin_locked(&self, tid: &str) -> bool {
+        self.threads
+            .iter()
+            .any(|th| th.id == tid && th.hidden && th.pin_protected)
+            && !self.unlocked_hidden.contains(tid)
     }
 
     pub fn hidden_pin_count(&self) -> usize {
@@ -1703,6 +1715,7 @@ impl AppStore {
         self.forward_for = None;
         self.forward_batch = None;
         self.forward_media = None;
+        self.unlock_pin_tid = None;
         self.react_detail = None;
         self.msg_detail = None;
         self.group_link_preview = None;

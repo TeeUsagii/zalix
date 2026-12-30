@@ -361,6 +361,8 @@ pub struct IncomingMessage {
     /// Hội thoại này đang mở trên cửa sổ chính: âm báo bị chặn (trừ khi bật
     /// `notify_when_focused`) để không kêu ngay trong lúc đang trò chuyện (#123).
     pub active_thread: bool,
+    /// Hội thoại thuộc danh sách Ẩn trò chuyện / khoá mã PIN.
+    pub hidden_conversation: bool,
 }
 
 pub fn notify_incoming(msg: IncomingMessage) {

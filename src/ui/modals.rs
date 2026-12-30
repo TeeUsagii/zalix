@@ -148,6 +148,11 @@ pub struct GlobalModalsView {
     hide_use_pin: bool,
     hide_pin_err: String,
     hide_last_tid: String,
+    // UnlockPinModal (mở khoá hội thoại ẩn/Tài liệu của tôi bằng mã PIN 4 số)
+    unlock_pin_input: Entity<InputState>,
+    unlock_pin_err: String,
+    unlock_pin_checking: bool,
+    unlock_pin_last_tid: String,
     // ReminderDetailModal
     rem_edit_input: Entity<InputState>,
     rem_editing: bool,
@@ -232,6 +237,11 @@ impl GlobalModalsView {
         let pin_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("0000")
+                .masked(true)
+        });
+        let unlock_pin_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("••••")
                 .masked(true)
         });
         let rem_edit_input = cx.new(|cx| {
@@ -489,6 +499,32 @@ impl GlobalModalsView {
             }
         }));
 
+        subs.push(cx.subscribe_in(
+            &unlock_pin_input,
+            window,
+            |this, state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let raw = state.read(cx).value().to_string();
+                    let digits: String =
+                        raw.chars().filter(|c| c.is_ascii_digit()).take(4).collect();
+                    if digits != raw {
+                        state.update(cx, |inp, cx| inp.set_value(digits.clone(), window, cx));
+                    }
+                    if !this.unlock_pin_err.is_empty() {
+                        this.unlock_pin_err.clear();
+                        cx.notify();
+                    }
+                    if digits.len() == 4 {
+                        this.submit_unlock_pin(window, cx);
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.submit_unlock_pin(window, cx);
+                }
+                _ => {}
+            },
+        ));
+
         Self {
             store,
             forward_search_input,
@@ -531,6 +567,10 @@ impl GlobalModalsView {
             hide_use_pin: true,
             hide_pin_err: String::new(),
             hide_last_tid: String::new(),
+            unlock_pin_input,
+            unlock_pin_err: String::new(),
+            unlock_pin_checking: false,
+            unlock_pin_last_tid: String::new(),
             rem_edit_input,
             rem_editing: false,
             rem_delay_mins: 60,
@@ -4977,6 +5017,267 @@ impl GlobalModalsView {
             card,
         )
     }
+
+    fn submit_unlock_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_pin_checking {
+            return;
+        }
+        let Some(tid) = self.store.read(cx).unlock_pin_tid.clone() else {
+            return;
+        };
+        let lang = self.store.read(cx).lang();
+        let pin: String = self
+            .unlock_pin_input
+            .read(cx)
+            .value()
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .take(4)
+            .collect();
+        if pin.len() != 4 {
+            self.unlock_pin_err = t(
+                lang,
+                "Vui lòng nhập đủ 4 chữ số mã PIN",
+                "Please enter all 4 PIN digits",
+            )
+            .to_string();
+            cx.notify();
+            return;
+        }
+        self.unlock_pin_checking = true;
+        self.unlock_pin_err.clear();
+        cx.notify();
+
+        let store = self.store.clone();
+        let tid_bg = tid.clone();
+        let pin_bg = pin;
+        let _ = window;
+        cx.spawn(async move |this, cx: &mut AsyncApp| {
+            let ok = crate::app::spawn_bg(async move {
+                api::verify_thread_pin_async(tid_bg, pin_bg).await
+            })
+            .await
+            .unwrap_or(false);
+            let _ = this.update(cx, |this, cx| {
+                this.unlock_pin_checking = false;
+                if ok {
+                    this.unlock_pin_err.clear();
+                    this.unlock_pin_last_tid.clear();
+                    store.update(cx, |s, cx| {
+                        s.unlocked_hidden.insert(tid.clone());
+                        s.unlock_pin_tid = None;
+                        s.rail_tab = 0;
+                        s.chat_menu = false;
+                        s.show_info = false;
+                        s.compact_sidebar_open = false;
+                        s.collapsed_drawer_open = false;
+                        cx.notify();
+                    });
+                    chat_actions::select_thread(store.clone(), tid, cx);
+                } else {
+                    let lang = store.read(cx).lang();
+                    this.unlock_pin_err = t(
+                        lang,
+                        "Mã PIN không đúng, vui lòng thử lại",
+                        "Incorrect PIN, please try again",
+                    )
+                    .to_string();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn render_unlock_pin_modal(
+        &mut self,
+        tid: String,
+        lang: Lang,
+        pal: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.unlock_pin_last_tid != tid {
+            self.unlock_pin_last_tid = tid.clone();
+            self.unlock_pin_err.clear();
+            self.unlock_pin_checking = false;
+            self.unlock_pin_input.update(cx, |inp, cx| {
+                inp.set_value(String::new(), window, cx);
+                inp.focus(window, cx);
+            });
+        }
+        let is_cloud = {
+            let s = self.store.read(cx);
+            s.threads
+                .iter()
+                .any(|th| th.id == tid && th.cloud)
+        };
+        let subtitle = if is_cloud {
+            t(
+                lang,
+                "Nhập mã PIN 4 số để mở Tài liệu của tôi",
+                "Enter your 4-digit PIN to open My Documents",
+            )
+        } else {
+            t(
+                lang,
+                "Nhập mã PIN 4 số để mở khoá hội thoại này",
+                "Enter your 4-digit PIN to unlock this conversation",
+            )
+        };
+        let st_close1 = self.store.clone();
+        let st_close2 = self.store.clone();
+        let st_close3 = self.store.clone();
+        let view_cancel1 = cx.entity().clone();
+        let view_cancel2 = cx.entity().clone();
+        let view_cancel3 = cx.entity().clone();
+        let checking = self.unlock_pin_checking;
+        let err_msg = self.unlock_pin_err.clone();
+
+        let card = div()
+            .id("unlock-pin-modal-card")
+            .w(px(360.0))
+            .rounded(px(GLASS_RADII.island))
+            .bg(pal.elevated_bg)
+            .border_1()
+            .border_color(pal.specular_elevated)
+            .shadow(pal.elevated_shadow())
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .flex()
+            .flex_col()
+            .child(modal_header(
+                t(lang, "Mở khoá hội thoại ẩn", "Unlock hidden conversation"),
+                pal,
+                move |_, cx| {
+                    view_cancel1.update(cx, |this, _| {
+                        this.unlock_pin_last_tid.clear();
+                        this.unlock_pin_err.clear();
+                    });
+                    st_close1.update(cx, |s, cx| {
+                        s.unlock_pin_tid = None;
+                        cx.notify();
+                    });
+                },
+            ))
+            .child(
+                div()
+                    .p(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .size(px(32.0))
+                                    .rounded(px(10.0))
+                                    .bg(pal.interactive_bg)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(icon(IconKind::Lock, 15.0, pal.accent_fg)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(pal.text2)
+                                    .child(subtitle),
+                            ),
+                    )
+                    .child(Input::new(&self.unlock_pin_input).w_full())
+                    .when(!err_msg.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(pal.danger)
+                                .child(err_msg),
+                        )
+                    })
+                    .child(
+                        div()
+                            .pt(px(8.0))
+                            .border_t_1()
+                            .border_color(pal.line_soft)
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("unlock-pin-cancel")
+                                    .px(px(12.0))
+                                    .py(px(6.5))
+                                    .rounded(px(9.0))
+                                    .bg(pal.interactive_bg)
+                                    .border_1()
+                                    .border_color(pal.specular_border)
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.text2)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.interactive_hover))
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        view_cancel2.update(cx, |this, _| {
+                                            this.unlock_pin_last_tid.clear();
+                                            this.unlock_pin_err.clear();
+                                        });
+                                        st_close2.update(cx, |s, cx| {
+                                            s.unlock_pin_tid = None;
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(t(lang, "Huỷ", "Cancel")),
+                            )
+                            .child(
+                                div()
+                                    .id("unlock-pin-submit")
+                                    .px(px(14.0))
+                                    .py(px(6.5))
+                                    .rounded(px(9.0))
+                                    .bg(pal.interactive_active)
+                                    .border_1()
+                                    .border_color(pal.specular_elevated)
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal.text)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.interactive_hover))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.submit_unlock_pin(window, cx);
+                                    }))
+                                    .child(if checking {
+                                        t(lang, "Đang kiểm tra…", "Verifying…")
+                                    } else {
+                                        t(lang, "Mở khoá", "Unlock")
+                                    }),
+                            ),
+                    ),
+            );
+
+        modal_backdrop(
+            "unlock-pin-backdrop",
+            pal,
+            move |_, cx| {
+                view_cancel3.update(cx, |this, _| {
+                    this.unlock_pin_last_tid.clear();
+                    this.unlock_pin_err.clear();
+                });
+                st_close3.update(cx, |s, cx| {
+                    s.unlock_pin_tid = None;
+                    cx.notify();
+                });
+            },
+            card,
+        )
+    }
 }
 
 impl Render for GlobalModalsView {
@@ -5000,6 +5301,7 @@ impl Render for GlobalModalsView {
             logout_wipe,
             label_manager_open,
             group_link_preview,
+            unlock_pin_tid,
         ) = {
             let s = self.store.read(cx);
             (
@@ -5021,6 +5323,7 @@ impl Render for GlobalModalsView {
                 s.logout_wipe,
                 s.label_manager_open,
                 s.group_link_preview.clone(),
+                s.unlock_pin_tid.clone(),
             )
         };
 
@@ -5164,6 +5467,9 @@ impl Render for GlobalModalsView {
         }
         if label_manager_open {
             layers.push(self.render_label_manager_modal(lang, pal, cx));
+        }
+        if let Some(tid) = unlock_pin_tid {
+            layers.push(self.render_unlock_pin_modal(tid, lang, pal, window, cx));
         }
 
         if layers.is_empty() {

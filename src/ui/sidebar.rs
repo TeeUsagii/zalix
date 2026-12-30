@@ -1295,7 +1295,7 @@ impl SidebarView {
                 s.side_more_open,
                 s.side_tab == 1,
                 s.loading_threads,
-                s.has_hidden_unread(),
+                s.shell_settings.hidden_search_indicator && s.has_hidden_unread(),
                 s.active.clone(),
                 s.conv_labels.clone(),
                 s.threads.clone(),
@@ -1540,7 +1540,40 @@ impl SidebarView {
                 })
                 .child(icon(IconKind::Users, 17.5, pal.text2));
 
-            top_row = top_row.child(add_friend_btn).child(create_group_btn);
+            let st_av_only = self.store.clone();
+            let avatar_only_btn = div()
+                .id("side-avatar-only-toggle")
+                .size(px(30.0))
+                .rounded(px(10.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.interactive_hover))
+                .tooltip(move |window, cx| {
+                    Tooltip::new(t(
+                        lang,
+                        "Thu gọn chỉ hiện avatar",
+                        "Compact avatar-only mode",
+                    ))
+                    .build(window, cx)
+                })
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let patch = serde_json::json!({ "sidebar_avatar_only": true });
+                    crate::system::SystemManager::update_shell_settings(patch.clone());
+                    st_av_only.update(cx, |s, cx| {
+                        s.shell_settings = s.shell_settings.merged_with_patch(&patch);
+                        cx.notify();
+                    });
+                })
+                .child(icon(IconKind::ChevronLeft, 16.0, pal.text2));
+
+            top_row = top_row
+                .child(add_friend_btn)
+                .child(create_group_btn)
+                .child(avatar_only_btn);
         }
 
         // --- Header tabs (Search scope hoặc Ưu tiên / Khác + Phân loại) ---
@@ -4280,11 +4313,16 @@ impl SidebarView {
             })
             .cloned()
             .collect();
-        let mut hidden_threads: Vec<api::Thread> = all_threads
-            .iter()
-            .filter(|th| th.hidden)
-            .cloned()
-            .collect();
+        let hide_hidden_in_trash = self.store.read(cx).shell_settings.hide_hidden_in_trash;
+        let mut hidden_threads: Vec<api::Thread> = if hide_hidden_in_trash {
+            Vec::new()
+        } else {
+            all_threads
+                .iter()
+                .filter(|th| th.hidden)
+                .cloned()
+                .collect()
+        };
         hidden_threads.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
         let trashed_only_count = trashed_msgs.iter().filter(|x| x.trashed).count();
         let trash_total = trashed_msgs.len() + hidden_threads.len();
@@ -4891,30 +4929,15 @@ impl SidebarView {
                             .hover(move |s| s.bg(pal.surface2))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
-                                if is_locked {
-                                    st_open.update(cx, |s, cx| {
-                                        s.rail_tab = 0;
-                                        s.search_open = true;
-                                        s.show_toast(
-                                            t(
-                                                lang,
-                                                "Nhập mã PIN 4 số vào ô Tìm kiếm để mở hội thoại ẩn",
-                                                "Enter your 4-digit PIN in Search to open this hidden chat",
-                                            ),
-                                            false,
-                                            cx,
-                                        );
-                                        cx.notify();
-                                    });
-                                } else {
+                                if !is_locked {
                                     st_open.update(cx, |s, cx| {
                                         s.rail_tab = 0;
                                         s.compact_sidebar_open = false;
                                         s.collapsed_drawer_open = false;
                                         cx.notify();
                                     });
-                                    chat_actions::select_thread(st_open.clone(), tid_open.clone(), cx);
                                 }
+                                chat_actions::select_thread(st_open.clone(), tid_open.clone(), cx);
                             })
                             .child(av)
                             .child(
@@ -5637,7 +5660,405 @@ impl Render for SidebarView {
         let live_vw = logical(window.viewport_size().width) as f64;
         let effective_vw = if live_vw > 100.0 { live_vw } else { viewport.0 };
         let is_mobile = effective_vw > 100.0 && effective_vw < crate::ui::MOBILE_BP;
-        let sidebar_w = compute_sidebar_width(compact_layout, effective_vw);
+        let (avatar_only, sb_pos, priv_hide_names) = {
+            let cfg = &self.store.read(cx).shell_settings;
+            (
+                cfg.sidebar_avatar_only,
+                cfg.sidebar_corner,
+                cfg.privacy_hide_names,
+            )
+        };
+        let is_horizontal = !is_mobile && sb_pos.is_horizontal() && rail_tab == 0;
+        let is_avatar_only = avatar_only && !is_mobile && rail_tab == 0;
+
+        if is_horizontal {
+            let (threads_all, active_tid) = {
+                let s = self.store.read(cx);
+                (s.threads.clone(), s.active.clone())
+            };
+            let st_tog = self.store.clone();
+            let toggle_btn = div()
+                .id("side-horiz-avatar-toggle")
+                .size(px(36.0))
+                .rounded(px(11.0))
+                .bg(pal.interactive_bg)
+                .border_1()
+                .border_color(pal.specular_border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.interactive_hover))
+                .tooltip(move |window, cx| {
+                    Tooltip::new(if avatar_only {
+                        t(lang, "Hiện kèm tên hội thoại", "Show names with avatars")
+                    } else {
+                        t(lang, "Chỉ hiện avatar", "Avatar-only mode")
+                    })
+                    .build(window, cx)
+                })
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let next = !avatar_only;
+                    let patch = serde_json::json!({ "sidebar_avatar_only": next });
+                    crate::system::SystemManager::update_shell_settings(patch.clone());
+                    st_tog.update(cx, |s, cx| {
+                        s.shell_settings = s.shell_settings.merged_with_patch(&patch);
+                        cx.notify();
+                    });
+                })
+                .child(icon(
+                    if avatar_only {
+                        IconKind::ChevronRight
+                    } else {
+                        IconKind::ChevronLeft
+                    },
+                    16.0,
+                    pal.text2,
+                ));
+
+            let mut strip = div()
+                .id("side-horiz-scroll")
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .overflow_x_scroll()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0));
+
+            for th in threads_all.iter().filter(|t| !t.hidden).take(40) {
+                let is_active = active_tid.as_deref() == Some(th.id.as_str());
+                let is_online = !th.group
+                    && !th.oa
+                    && !th.cloud
+                    && matches!(th.presence.as_str(), "online" | "1");
+                let has_unread = th.unread > 0 && !is_active;
+                let st_click = self.store.clone();
+                let st_ctx = self.store.clone();
+                let tid_click = th.id.clone();
+                let tid_ctx = th.id.clone();
+                let tip_name = if priv_hide_names {
+                    t(lang, "Hội thoại", "Conversation").to_string()
+                } else {
+                    th.name.clone()
+                };
+                let av_el = if avatar_only {
+                    render_thread_avatar(&self.store, th, is_online, pal, cx)
+                } else if th.group {
+                    render_group_avatar(
+                        &self.store,
+                        &th.avatar,
+                        &th.name,
+                        &th.member_avatars,
+                        th.member,
+                        32.0,
+                        pal.island_bg,
+                        pal,
+                        cx,
+                    )
+                } else {
+                    render_avatar(&self.store, &th.avatar, &th.name, 32.0, is_online, pal, cx)
+                };
+
+                let mut chip = div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "side-hz-{}",
+                        th.id
+                    ))))
+                    .relative()
+                    .h(px(46.0))
+                    .when(avatar_only, |d| d.w(px(46.0)).justify_center())
+                    .when(!avatar_only, |d| d.px(px(8.0)).max_w(px(172.0)).gap(px(8.0)))
+                    .rounded(px(13.0))
+                    .bg(if is_active {
+                        pal.interactive_active
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .border_1()
+                    .border_color(if is_active {
+                        pal.specular_elevated
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(if is_active {
+                            pal.interactive_active
+                        } else {
+                            pal.interactive_hover
+                        })
+                    })
+                    .tooltip(move |window, cx| Tooltip::new(tip_name.clone()).build(window, cx))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        chat_actions::select_thread(st_click.clone(), tid_click.clone(), cx);
+                    })
+                    .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                        cx.stop_propagation();
+                        let x = logical(ev.position.x) as f64;
+                        let y = logical(ev.position.y) as f64;
+                        st_ctx.update(cx, |s, cx| {
+                            s.close_popovers();
+                            s.thread_menu = Some((tid_ctx.clone(), x, y));
+                            cx.notify();
+                        });
+                    })
+                    .child(av_el);
+
+                if !avatar_only {
+                    chip = chip.child(
+                        div()
+                            .relative()
+                            .min_w_0()
+                            .max_w(px(110.0))
+                            .text_size(px(12.5))
+                            .font_weight(if has_unread {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(pal.text)
+                            .truncate()
+                            .child(th.name.clone())
+                            .when(priv_hide_names, |d| {
+                                d.child(crate::ui::common::privacy_mask_pill(
+                                    5.0,
+                                    pal.elevated_bg,
+                                    pal,
+                                ))
+                            }),
+                    );
+                }
+
+                if has_unread {
+                    let lbl = format_unread_pill(th.unread);
+                    let (bg, fg) = if th.muted {
+                        (pal.surface3, pal.muted)
+                    } else {
+                        (pal.badge, hex(0xffffff))
+                    };
+                    chip = chip.child(
+                        div()
+                            .absolute()
+                            .top(px(1.0))
+                            .right(px(1.0))
+                            .child(
+                                count_badge(lbl, bg, fg, !th.muted)
+                                    .border_1()
+                                    .border_color(pal.island_bg),
+                            ),
+                    );
+                }
+                strip = strip.child(chip);
+            }
+
+            return div()
+                .id("main-sidebar")
+                .w_full()
+                .h(px(HORIZONTAL_SIDEBAR_H))
+                .flex_shrink_0()
+                .rounded(px(GLASS_RADII.island))
+                .bg(pal.island_bg)
+                .border_1()
+                .border_color(pal.specular_border)
+                .shadow(pal.island_shadow())
+                .px(px(10.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .overflow_hidden()
+                .child(toggle_btn)
+                .child(strip);
+        }
+        let sidebar_w = if is_avatar_only {
+            AVATAR_ONLY_SIDEBAR_W
+        } else {
+            compute_sidebar_width(compact_layout, effective_vw)
+        };
+
+        let effective_main_pane: AnyElement = if is_avatar_only {
+            let (threads_all, active_tid) = {
+                let s = self.store.read(cx);
+                (s.threads.clone(), s.active.clone())
+            };
+            let st_exp = self.store.clone();
+            let expand_btn = div()
+                .id("side-avatar-only-expand")
+                .size(px(36.0))
+                .rounded(px(11.0))
+                .bg(pal.interactive_bg)
+                .border_1()
+                .border_color(pal.specular_border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.interactive_hover))
+                .tooltip(move |window, cx| {
+                    Tooltip::new(t(lang, "Mở rộng danh sách chat", "Expand chat list"))
+                        .build(window, cx)
+                })
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let patch = serde_json::json!({ "sidebar_avatar_only": false });
+                    crate::system::SystemManager::update_shell_settings(patch.clone());
+                    st_exp.update(cx, |s, cx| {
+                        s.shell_settings = s.shell_settings.merged_with_patch(&patch);
+                        cx.notify();
+                    });
+                })
+                .child(icon(IconKind::ChevronRight, 16.0, pal.text2));
+
+            let visible_threads: std::rc::Rc<Vec<api::Thread>> = std::rc::Rc::new(
+                threads_all
+                    .into_iter()
+                    .filter(|t| !t.hidden)
+                    .collect(),
+            );
+            let st_list = self.store.clone();
+            let list_len = visible_threads.len();
+            let list_col = uniform_list(
+                "side-avatar-only-list",
+                list_len,
+                move |range, _window, cx| {
+                    let mut out = Vec::with_capacity(range.len());
+                    for idx in range {
+                        let Some(th) = visible_threads.get(idx) else {
+                            continue;
+                        };
+                        let is_active = active_tid.as_deref() == Some(th.id.as_str());
+                        let is_online = !th.group
+                            && !th.oa
+                            && !th.cloud
+                            && matches!(th.presence.as_str(), "online" | "1");
+                        let has_unread = th.unread > 0 && !is_active;
+                        let st_click = st_list.clone();
+                        let st_ctx = st_list.clone();
+                        let tid_click = th.id.clone();
+                        let tid_ctx = th.id.clone();
+                        let tip_name = if priv_hide_names {
+                            t(lang, "Hội thoại", "Conversation").to_string()
+                        } else {
+                            th.name.clone()
+                        };
+                        let av_el = render_thread_avatar(&st_list, th, is_online, pal, cx);
+                        let mut item_btn = div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "side-av-only-{}",
+                                th.id
+                            ))))
+                            .relative()
+                            .size(px(48.0))
+                            .rounded(px(14.0))
+                            .bg(if is_active {
+                                pal.interactive_active
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .border_1()
+                            .border_color(if is_active {
+                                pal.specular_elevated
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .hover(move |s| {
+                                s.bg(if is_active {
+                                    pal.interactive_active
+                                } else {
+                                    pal.interactive_hover
+                                })
+                            })
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tip_name.clone()).build(window, cx)
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                chat_actions::select_thread(
+                                    st_click.clone(),
+                                    tid_click.clone(),
+                                    cx,
+                                );
+                            })
+                            .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                                cx.stop_propagation();
+                                let x = logical(ev.position.x) as f64;
+                                let y = logical(ev.position.y) as f64;
+                                st_ctx.update(cx, |s, cx| {
+                                    s.close_popovers();
+                                    s.thread_menu = Some((tid_ctx.clone(), x, y));
+                                    cx.notify();
+                                });
+                            })
+                            .child(av_el);
+
+                        if has_unread {
+                            let lbl = format_unread_pill(th.unread);
+                            let (bg, fg) = if th.muted {
+                                (pal.surface3, pal.muted)
+                            } else {
+                                (pal.badge, hex(0xffffff))
+                            };
+                            item_btn = item_btn.child(
+                                div()
+                                    .absolute()
+                                    .top(px(1.0))
+                                    .right(px(1.0))
+                                    .child(
+                                        count_badge(lbl, bg, fg, !th.muted)
+                                            .border_1()
+                                            .border_color(pal.island_bg),
+                                    ),
+                            );
+                        }
+                        out.push(
+                            div()
+                                .w_full()
+                                .h(px(54.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(item_btn)
+                                .into_any_element(),
+                        );
+                    }
+                    out
+                },
+            )
+            .w_full()
+            .flex_1()
+            .min_h(px(0.0));
+
+            div()
+                .w_full()
+                .flex_1()
+                .min_h(px(0.0))
+                .pt(px(10.0))
+                .pb(px(6.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.0))
+                .child(expand_btn)
+                .child(list_col)
+                .into_any_element()
+        } else {
+            main_pane
+        };
 
         let mut root = div()
             .id("main-sidebar")
@@ -5654,7 +6075,7 @@ impl Render for SidebarView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(main_pane);
+            .child(effective_main_pane);
 
         // Dải tiến trình đồng bộ lịch sử ở mép dưới cột danh sách hội thoại.
         if sync_prog.running {
@@ -5843,6 +6264,11 @@ fn render_thread_row(
     let avatar_el = render_thread_avatar(store, thread, is_online, pal, cx);
     let avatar_btn = div().flex_shrink_0().child(avatar_el);
 
+    let (priv_hide_names, priv_hide_msgs) = {
+        let cfg = &store.read(cx).shell_settings;
+        (cfg.privacy_hide_names, cfg.privacy_hide_messages)
+    };
+
     // Hàng 1: Tên (13.5px) + OA/Ghim + Thời gian (11px muted)
     let name_color = pal.text;
     let mut name_row = div()
@@ -5852,6 +6278,7 @@ fn render_thread_row(
         .gap(px(5.0))
         .child(
             div()
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .text_size(px(13.5))
@@ -5862,7 +6289,14 @@ fn render_thread_row(
                 })
                 .text_color(name_color)
                 .truncate()
-                .child(thread.name.clone()),
+                .child(thread.name.clone())
+                .when(priv_hide_names, |d| {
+                    d.child(crate::ui::common::privacy_mask_pill(
+                        6.0,
+                        pal.elevated_bg,
+                        pal,
+                    ))
+                }),
         );
 
     if thread.oa {
@@ -5912,8 +6346,17 @@ fn render_thread_row(
         .filter(|d| !d.is_empty())
         .cloned();
 
+    let mut preview_wrap = div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .gap(px(5.0));
+
     if let Some(draft) = active_draft {
-        sub_row = sub_row.child(
+        preview_wrap = preview_wrap.child(
             div()
                 .flex_shrink_0()
                 .text_size(px(12.5))
@@ -5922,7 +6365,7 @@ fn render_thread_row(
                 .child(t(lang, "Chưa gửi:", "Draft:")),
         );
         let draft_preview = format_draft_preview(&draft, lang);
-        sub_row = sub_row.child(render_inline_preview_text(
+        preview_wrap = preview_wrap.child(render_inline_preview_text(
             store,
             &draft_preview,
             12.5,
@@ -5932,7 +6375,7 @@ fn render_thread_row(
         ));
     } else {
         if let Some(ico) = preview_icon {
-            sub_row = sub_row.child(icon(ico, 12.0, pal.muted));
+            preview_wrap = preview_wrap.child(icon(ico, 12.0, pal.muted));
         }
 
         let preview_full = if sender_prefix.is_empty() {
@@ -5940,7 +6383,7 @@ fn render_thread_row(
         } else {
             format!("{sender_prefix}{preview}")
         };
-        sub_row = sub_row.child(render_inline_preview_text(
+        preview_wrap = preview_wrap.child(render_inline_preview_text(
             store,
             &preview_full,
             12.5,
@@ -5953,6 +6396,15 @@ fn render_thread_row(
             cx,
         ));
     }
+
+    if priv_hide_msgs {
+        preview_wrap = preview_wrap.child(crate::ui::common::privacy_mask_pill(
+            5.0,
+            pal.elevated_bg,
+            pal,
+        ));
+    }
+    sub_row = sub_row.child(preview_wrap);
 
     if thread.muted {
         sub_row = sub_row.child(icon(IconKind::Mute, 12.0, pal.faint));
@@ -6599,6 +7051,11 @@ fn render_icon_empty_state(
 }
 
 /// Tính bề rộng cột Sidebar nhất quán giữa `SidebarView` và overlay bộ lọc trên `RootShell`.
+/// Độ rộng cố định khi bật chế độ Sidebar chỉ hiện avatar.
+pub(crate) const AVATAR_ONLY_SIDEBAR_W: f32 = 68.0;
+/// Chiều cao cố định khi đặt thanh danh sách hội thoại nằm ngang ở trên cùng / dưới cùng.
+pub(crate) const HORIZONTAL_SIDEBAR_H: f32 = 62.0;
+
 pub(crate) fn compute_sidebar_width(compact_layout: bool, effective_vw: f64) -> f32 {
     if effective_vw > 100.0 && effective_vw < crate::ui::MOBILE_BP {
         effective_vw as f32
