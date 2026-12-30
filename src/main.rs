@@ -218,6 +218,7 @@ struct LightboxWinSlot {
     opening: bool,
     opened_at: Option<std::time::Instant>,
     expect_maximized: bool,
+    last_focus_seq: u64,
 }
 
 #[derive(Default)]
@@ -283,18 +284,42 @@ fn sync_lightbox_window(
     slot: &Rc<RefCell<LightboxWinSlot>>,
     cx: &mut App,
 ) {
-    let open = store.read(cx).lightbox.is_some();
-    let (has, opening) = {
+    let (open, focus_seq) = {
+        let s = store.read(cx);
+        (s.lightbox.is_some(), s.lightbox_focus_seq)
+    };
+    let (existing_handle, opening, last_focus_seq) = {
         let s = slot.borrow();
-        (s.handle.is_some(), s.opening)
+        (s.handle, s.opening, s.last_focus_seq)
     };
     if open {
-        if has || opening {
+        if let Some(handle) = existing_handle {
+            if focus_seq != last_focus_seq {
+                slot.borrow_mut().last_focus_seq = focus_seq;
+                let activated = handle.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    window.refresh();
+                    cx.notify();
+                });
+                if activated.is_ok() {
+                    return;
+                }
+                // Cửa sổ cũ đã mất handle hợp lệ -> dọn slot và mở lại cửa sổ mới sạch.
+                slot.borrow_mut().handle = None;
+            } else {
+                return;
+            }
+        } else if opening {
+            slot.borrow_mut().last_focus_seq = focus_seq;
             return;
         }
         // Đánh dấu đang mở trước khi chạm vào store: notify bên dưới có thể gọi lại
         // đồng bộ hàm này, khi đó cổng `opening` ở trên đã chặn mở trùng.
-        slot.borrow_mut().opening = true;
+        {
+            let mut sl = slot.borrow_mut();
+            sl.opening = true;
+            sl.last_focus_seq = focus_seq;
+        }
         // Cửa sổ chính không được vẽ overlay lightbox dù chỉ 1 khung: bật cờ ngay lập tức.
         if !store.read(cx).lightbox_in_window {
             store.update(cx, |s, cx| {

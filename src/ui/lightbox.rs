@@ -47,7 +47,29 @@ use crate::i18n::t;
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::media as m;
 use crate::ui::reaction as rx_ui;
-use crate::ui::theme::{hex, hexa, palette};
+use crate::ui::theme::{GLASS_RADII, Palette, hex, hexa, palette};
+
+fn lightbox_file_name(url: &str, video: bool) -> String {
+    let trimmed = url.trim().split('?').next().unwrap_or("");
+    let seg = trimmed.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if !seg.is_empty() && seg.len() <= 120 && seg.contains('.') {
+        seg.to_string()
+    } else if video {
+        "zalix-video.mp4".to_string()
+    } else {
+        "zalix-photo.jpg".to_string()
+    }
+}
+
+fn format_bytes_human(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
 
 const ZOOM_MIN: f64 = 0.5;
 const ZOOM_MAX: f64 = 3.0;
@@ -183,6 +205,12 @@ pub struct LightboxView {
     mouse_edges: u8,
     /// Chiều cao vùng chrome đáy (để tính vùng hover mép dưới).
     edge_bottom_h: f32,
+    /// Popover thông tin ảnh `(i)` đang mở hay không.
+    info_open: bool,
+    /// Độ phân giải gốc `(width, height)` của ảnh/video hiện tại.
+    last_img_dims: Option<(u32, u32)>,
+    /// Theo dõi `store.lightbox_focus_seq` để tự focus lại input/phím tắt khi mở ảnh mới.
+    last_focus_seq: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -214,6 +242,8 @@ impl LightboxView {
                 this.pan_x = 0.0;
                 this.pan_y = 0.0;
                 this.pan_drag = None;
+                this.info_open = false;
+                this.last_img_dims = None;
                 this.down_on_media = false;
                 this.drag_moved = false;
                 this.backdrop_down_pos = None;
@@ -462,6 +492,9 @@ impl LightboxView {
             ocr_current_arc: None,
             mouse_edges: 0,
             edge_bottom_h: 0.0,
+            info_open: false,
+            last_img_dims: None,
+            last_focus_seq: 0,
             _subs: vec![sub, bounds_sub, ocr_sub],
         }
     }
@@ -1049,7 +1082,10 @@ impl LightboxView {
         match key {
             "escape" => {
                 cx.stop_propagation();
-                if self.ocr_popup.is_open() {
+                if self.info_open {
+                    self.info_open = false;
+                    cx.notify();
+                } else if self.ocr_popup.is_open() {
                     // Esc đóng CHỈ popup OCR, không đóng Lightbox.
                     self.close_ocr_popup();
                     window.focus(&self.focus_handle, cx);
@@ -1120,6 +1156,19 @@ impl LightboxView {
                     chat_actions::copy_image_url_now(self.store.clone(), u, rot, cx);
                 }
             }
+            "s" | "S" if ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform => {
+                cx.stop_propagation();
+                let save_target = {
+                    let s = self.store.read(cx);
+                    s.lightbox.as_ref().and_then(|lb| lb.current()).map(|it| {
+                        let name = lightbox_file_name(&it.url, it.video);
+                        (it.url.clone(), name)
+                    })
+                };
+                if let Some((u, name)) = save_target {
+                    chat_actions::download_file_save_as(self.store.clone(), u, name, cx);
+                }
+            }
             _ => match ch {
                 "+" | "=" => {
                     cx.stop_propagation();
@@ -1143,46 +1192,52 @@ impl LightboxView {
     }
 }
 
-fn lb_tool_btn(
+fn lb_pill_btn(
     id: impl Into<gpui::ElementId>,
     tooltip: &'static str,
     kind: IconKind,
-    label: Option<&str>,
+    active: bool,
+    pal: Palette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let mut btn = div()
+    let fg = if active {
+        pal.accent_fg
+    } else if pal.is_dark {
+        hex(0xeef3fb)
+    } else {
+        pal.text
+    };
+    let bg = if active {
+        pal.accent_soft
+    } else {
+        gpui::transparent_black()
+    };
+    let hover_bg = if active {
+        pal.accent_soft
+    } else if pal.is_dark {
+        hexa(0xffffff, 0.12)
+    } else {
+        pal.interactive_hover
+    };
+    div()
         .id(id)
-        .h(px(34.0))
-        .min_w(px(34.0))
-        .px(px(if label.is_some() { 10.0 } else { 0.0 }))
-        .rounded(px(9.0))
-        .bg(hexa(0xffffff, 0.10))
-        .border_1()
-        .border_color(hexa(0xffffff, 0.14))
+        .size(px(32.0))
+        .rounded_full()
+        .bg(bg)
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(5.0))
+        .flex_shrink_0()
         .cursor_pointer()
-        .hover(|s| s.bg(hexa(0xffffff, 0.20)))
+        .hover(move |s| s.bg(hover_bg))
         .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             on_click(window, cx);
         })
-        .child(icon(kind, 16.0, hex(0xffffff)));
-
-    if let Some(lbl) = label {
-        btn = btn.child(
-            div()
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(hex(0xffffff))
-                .child(lbl.to_string()),
-        );
-    }
-    btn.into_any_element()
+        .child(icon(kind, 16.0, fg))
+        .into_any_element()
 }
 
 impl Render for LightboxView {
@@ -1257,6 +1312,8 @@ impl Render for LightboxView {
             self.ocr_pending_run = false;
             self.ocr_current_arc = None;
             self.ocr_popup.close();
+            self.info_open = false;
+            self.last_img_dims = None;
             self.mouse_edges = 0;
             if item.video {
                 self.start_video_for_url(item.url.clone(), cx);
@@ -1327,6 +1384,13 @@ impl Render for LightboxView {
                 }
             }
         }
+        let cur_focus_seq = self.store.read(cx).lightbox_focus_seq;
+        if cur_focus_seq != self.last_focus_seq {
+            self.last_focus_seq = cur_focus_seq;
+            if !self.reply_open {
+                window.focus(&self.focus_handle, cx);
+            }
+        }
         // Yêu cầu xoay 90° từ menu chuột phải (nút trên thanh công cụ đã gỡ).
         if self.store.read(cx).lightbox_rotate_request {
             self.store.update(cx, |s, cx| {
@@ -1386,85 +1450,7 @@ impl Render for LightboxView {
         let show_bottom = !zoomed || (edges & 8) != 0 || self.rail_pinned;
         let chrome_op = 1.0_f32;
 
-        // --- Thanh công cụ trên ---
-        let mut tools = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-
-        {
-            let view_zo = cx.entity().clone();
-            tools = tools.child(lb_tool_btn(
-                "lb-zoom-out",
-                t(lang, "Thu nhỏ (-)", "Zoom out (-)"),
-                IconKind::ZoomOut,
-                None,
-                move |_, cx| {
-                    view_zo.update(cx, |this, cx| this.zoom_by(1.0 / BUTTON_FACTOR, cx));
-                },
-            ));
-
-            let view_zr = cx.entity().clone();
-            let pct_label = format!("{zoom_pct}%");
-            tools = tools.child(
-                div()
-                    .id("lb-zoom-reset")
-                    .h(px(34.0))
-                    .px(px(10.0))
-                    .rounded(px(9.0))
-                    .bg(hexa(0xffffff, if (zoom_val - 1.0).abs() > 0.01 { 0.16 } else { 0.09 }))
-                    .border_1()
-                    .border_color(hexa(0xffffff, 0.14))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hex(0xffffff))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(hexa(0xffffff, 0.22)))
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(t(lang, "Đặt lại 100% (0)", "Reset 100% (0)"))
-                            .build(window, cx)
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        view_zr.update(cx, |this, cx| this.reset_zoom(cx));
-                    })
-                    .child(pct_label),
-            );
-
-            let view_zi = cx.entity().clone();
-            tools = tools.child(lb_tool_btn(
-                "lb-zoom-in",
-                t(lang, "Phóng to (+)", "Zoom in (+)"),
-                IconKind::ZoomIn,
-                None,
-                move |_, cx| {
-                    view_zi.update(cx, |this, cx| this.zoom_by(BUTTON_FACTOR, cx));
-                },
-            ));
-
-            if !is_video {
-                let view_rot = cx.entity().clone();
-                tools = tools.child(lb_tool_btn(
-                    "lb-rotate",
-                    t(lang, "Xoay 90° (R)", "Rotate 90° (R)"),
-                    IconKind::RotateCw,
-                    None,
-                    move |_, cx| {
-                        view_rot.update(cx, |this, cx| this.rotate_current(cx));
-                    },
-                ));
-            }
-        }
-
-        // Các thao tác còn lại (sao chép/lưu cloud/tải xuống/mở ngoài/trả lời) nằm ở
-        // menu chuột phải trên ảnh và dock cảm xúc. Không có nút X trong cửa sổ vì
-        // titlebar hệ điều hành đã có nút đóng; Esc và click nền vẫn đóng được.
-
+        // --- Thanh trên gọn (chỉ bộ đếm slide & góc xoay; thanh công cụ chuyển xuống Floating Pill ở đáy) ---
         let counter_text = if multi {
             format!("{} / {}", index + 1, total)
         } else {
@@ -1483,9 +1469,7 @@ impl Render for LightboxView {
             .flex()
             .items_center()
             .justify_between()
-            .bg(hexa(0x000000, 0.24))
-            .border_b_1()
-            .border_color(hexa(0xffffff, 0.08))
+            .bg(hexa(0x000000, 0.20))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -1527,8 +1511,7 @@ impl Render for LightboxView {
                                 .child(format!("{rot}°")),
                         )
                     }),
-            )
-            .child(tools);
+            );
 
         // --- Sân khấu chính (Ảnh hoặc Trình phát Video trực tiếp đa nền tảng) ---
         let stage_inner: AnyElement = if is_video {
@@ -1549,6 +1532,7 @@ impl Render for LightboxView {
                 (vh - top_bar_h - strip_h - ctrl_h_est - gap_est - 14.0).max(1.0)
             };
             let (vid_base_w, vid_base_h) = if snap.width > 0 && snap.height > 0 {
+                self.last_img_dims = Some((snap.width as u32, snap.height as u32));
                 let fw = snap.width as f32;
                 let fh = snap.height as f32;
                 let scale = (avail_w / fw).min(fit_base_h / fh);
@@ -2111,6 +2095,7 @@ impl Render for LightboxView {
             };
             if let Some(arc_img) = display_img {
                 let sz = arc_img.size(0);
+                self.last_img_dims = Some((sz.width.0.max(1) as u32, sz.height.0.max(1) as u32));
                 let nat_w = (sz.width.0 as f32).max(1.0);
                 let nat_h = (sz.height.0 as f32).max(1.0);
                 // Giới hạn hệ số phóng mặc định tối đa 2.0x khi đã nạp xong bản gốc để ảnh nhỏ
@@ -3671,7 +3656,10 @@ impl Render for LightboxView {
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     view_pill.update(cx, |this, cx| {
-                        if this.ocr_popup.is_open() {
+                        if this.info_open {
+                        this.info_open = false;
+                        cx.notify();
+                    } else if this.ocr_popup.is_open() {
                             this.close_ocr_popup();
                         } else {
                             this.ocr_pending_run = true;
@@ -3796,6 +3784,305 @@ impl Render for LightboxView {
             None
         };
 
+        // --- Thanh công cụ viên thuốc kính nổi ở đáy (Floating Pill Toolbar) + Popover Thông tin `(i)` ---
+        let floating_toolbar: Option<AnyElement> = if !vid_fs && show_bottom {
+            let pill_bg = if pal.is_dark {
+                hexa(0x161b26, 0.92)
+            } else {
+                hexa(0xf2f5f9, 0.95)
+            };
+            let pill_fg = if pal.is_dark { hex(0xeef3fb) } else { pal.text };
+            let pill_hover = if pal.is_dark {
+                hexa(0xffffff, 0.12)
+            } else {
+                pal.interactive_hover
+            };
+            let mut pill = div()
+                .id("lb-floating-toolbar")
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded_full()
+                .bg(pill_bg)
+                .border_1()
+                .border_color(pal.specular_elevated)
+                .shadow(pal.elevated_shadow())
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_hover(cx.listener(|this, hovered, _, cx| {
+                    if this.chrome_hover != *hovered {
+                        this.chrome_hover = *hovered;
+                        cx.notify();
+                    }
+                }))
+                .flex()
+                .items_center()
+                .gap(px(3.0));
+
+            if !is_video {
+                let st_copy = self.store.clone();
+                let u_copy = url.clone();
+                pill = pill.child(lb_pill_btn(
+                    "lb-act-copy",
+                    t(lang, "Sao chép ảnh (Ctrl+C)", "Copy image (Ctrl+C)"),
+                    IconKind::Copy,
+                    false,
+                    pal,
+                    move |_, cx| {
+                        chat_actions::copy_image_url_now(st_copy.clone(), u_copy.clone(), rot, cx);
+                    },
+                ));
+            }
+
+            {
+                let st_save = self.store.clone();
+                let u_save = url.clone();
+                let name_save = lightbox_file_name(&url, is_video);
+                pill = pill.child(lb_pill_btn(
+                    "lb-act-save",
+                    t(lang, "Lưu ảnh (Ctrl+S)", "Save media (Ctrl+S)"),
+                    IconKind::Download,
+                    false,
+                    pal,
+                    move |_, cx| {
+                        chat_actions::download_file_save_as(
+                            st_save.clone(),
+                            u_save.clone(),
+                            name_save.clone(),
+                            cx,
+                        );
+                    },
+                ));
+            }
+
+            if !is_video {
+                let view_rot = cx.entity().clone();
+                pill = pill.child(lb_pill_btn(
+                    "lb-rotate",
+                    t(lang, "Xoay 90° (R)", "Rotate 90° (R)"),
+                    IconKind::RotateCw,
+                    false,
+                    pal,
+                    move |_, cx| {
+                        view_rot.update(cx, |this, cx| this.rotate_current(cx));
+                    },
+                ));
+            }
+
+            if !item.msg_id.is_empty() || !item.cli_id.is_empty() || item.ts > 0 {
+                let st_jump = self.store.clone();
+                let view_jump = cx.entity().clone();
+                let j_tid = item.thread_id.clone();
+                let j_mid = item.msg_id.clone();
+                let j_cid = item.cli_id.clone();
+                let j_ts = item.ts;
+                pill = pill.child(lb_pill_btn(
+                    "lb-act-jump",
+                    t(lang, "Xem trong cuộc trò chuyện", "Show in chat"),
+                    IconKind::Chat,
+                    false,
+                    pal,
+                    move |_, cx| {
+                        if !j_tid.is_empty()
+                            && st_jump.read(cx).active.as_deref() != Some(j_tid.as_str())
+                        {
+                            chat_actions::select_thread(st_jump.clone(), j_tid.clone(), cx);
+                        }
+                        chat_actions::jump_to(
+                            st_jump.clone(),
+                            j_mid.clone(),
+                            j_cid.clone(),
+                            j_ts,
+                            cx,
+                        );
+                        view_jump.update(cx, |this, cx| this.close(cx));
+                    },
+                ));
+            }
+
+            {
+                let view_info = cx.entity().clone();
+                pill = pill.child(lb_pill_btn(
+                    "lb-act-info",
+                    t(lang, "Thông tin ảnh", "Media info"),
+                    IconKind::Info,
+                    self.info_open,
+                    pal,
+                    move |_, cx| {
+                        view_info.update(cx, |this, cx| {
+                            this.info_open = !this.info_open;
+                            cx.notify();
+                        });
+                    },
+                ));
+            }
+
+            // Vạch ngăn mảnh giữa nhóm thao tác và nhóm zoom
+            pill = pill.child(
+                div()
+                    .w(px(1.0))
+                    .h(px(18.0))
+                    .mx(px(4.0))
+                    .rounded_full()
+                    .bg(pal.line_soft),
+            );
+
+            let view_zo = cx.entity().clone();
+            pill = pill.child(lb_pill_btn(
+                "lb-zoom-out",
+                t(lang, "Thu nhỏ (-)", "Zoom out (-)"),
+                IconKind::ZoomOut,
+                false,
+                pal,
+                move |_, cx| {
+                    view_zo.update(cx, |this, cx| this.zoom_by(1.0 / BUTTON_FACTOR, cx));
+                },
+            ));
+
+            let view_zr = cx.entity().clone();
+            let pct_label = format!("{zoom_pct}%");
+            pill = pill.child(
+                div()
+                    .id("lb-zoom-reset")
+                    .h(px(30.0))
+                    .min_w(px(48.0))
+                    .px(px(8.0))
+                    .rounded_full()
+                    .bg(if (zoom_val - 1.0).abs() > 0.01 {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if (zoom_val - 1.0).abs() > 0.01 {
+                        pal.accent_fg
+                    } else {
+                        pill_fg
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pill_hover))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(lang, "Đặt lại vừa khung (0)", "Reset to fit (0)"))
+                            .build(window, cx)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        view_zr.update(cx, |this, cx| this.reset_zoom(cx));
+                    })
+                    .child(pct_label),
+            );
+
+            let view_zi = cx.entity().clone();
+            pill = pill.child(lb_pill_btn(
+                "lb-zoom-in",
+                t(lang, "Phóng to (+)", "Zoom in (+)"),
+                IconKind::ZoomIn,
+                false,
+                pal,
+                move |_, cx| {
+                    view_zi.update(cx, |this, cx| this.zoom_by(BUTTON_FACTOR, cx));
+                },
+            ));
+
+            let info_card: Option<AnyElement> = if self.info_open {
+                let file_name = lightbox_file_name(&url, is_video);
+                let dims_str = self
+                    .last_img_dims
+                    .map(|(w, h)| format!("{w} × {h} px"))
+                    .unwrap_or_else(|| "—".to_string());
+                let size_str = {
+                    let saved_path = self.store.read(cx).saved_files.get(&url).cloned();
+                    saved_path
+                        .and_then(|p| std::fs::metadata(p).ok())
+                        .map(|meta| format_bytes_human(meta.len()))
+                };
+                let (sender_str, time_str_meta) = sender_meta
+                    .as_ref()
+                    .map(|(_, nm, tl, _)| (nm.clone(), tl.clone()))
+                    .unwrap_or_default();
+
+                let info_row = |k: &'static str, v: String| -> AnyElement {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .text_size(px(11.5))
+                        .child(
+                            div()
+                                .text_color(pal.text2)
+                                .flex_shrink_0()
+                                .child(k),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.text)
+                                .truncate()
+                                .child(v),
+                        )
+                        .into_any_element()
+                };
+
+                let mut card = div()
+                    .id("lb-info-popover")
+                    .w(px(284.0))
+                    .mb(px(8.0))
+                    .p(px(12.0))
+                    .rounded(px(GLASS_RADII.popover))
+                    .bg(pal.elevated_bg)
+                    .border_1()
+                    .border_color(pal.specular_elevated)
+                    .shadow(pal.elevated_shadow())
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text)
+                            .pb(px(2.0))
+                            .child(t(lang, "Thông tin tệp", "Media info")),
+                    )
+                    .child(info_row(t(lang, "Tên tệp", "File name"), file_name))
+                    .child(info_row(t(lang, "Độ phân giải", "Resolution"), dims_str));
+                if let Some(sz_s) = size_str {
+                    card = card.child(info_row(t(lang, "Dung lượng", "Size"), sz_s));
+                }
+                if !sender_str.trim().is_empty() {
+                    card = card.child(info_row(t(lang, "Người gửi", "Sender"), sender_str));
+                }
+                if !time_str_meta.trim().is_empty() {
+                    card = card.child(info_row(t(lang, "Thời gian", "Sent at"), time_str_meta));
+                }
+                Some(card.into_any_element())
+            } else {
+                None
+            };
+
+            Some(
+                div()
+                    .w_full()
+                    .pb(px(8.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .when_some(info_card, |el, c| el.child(c))
+                    .child(pill)
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
         let bottom_stack = div()
             .id("lb-bottom-stack")
             .absolute()
@@ -3804,6 +4091,7 @@ impl Render for LightboxView {
             .right_0()
             .flex()
             .flex_col()
+            .when_some(floating_toolbar, |el, tb| el.child(tb))
             .when_some(sender_row, |el, r| el.child(r))
             .when_some(strip_wrap_opt, |el, s| el.child(s));
 
@@ -3824,7 +4112,10 @@ impl Render for LightboxView {
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") {
                     cx.stop_propagation();
                     window.prevent_default();
-                    if this.ocr_popup.is_open() {
+                    if this.info_open {
+                        this.info_open = false;
+                        cx.notify();
+                    } else if this.ocr_popup.is_open() {
                         // Esc đóng CHỈ popup OCR trước, không đóng Lightbox.
                         this.close_ocr_popup();
                         window.focus(&this.focus_handle, cx);

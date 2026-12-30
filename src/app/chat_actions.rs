@@ -8788,6 +8788,7 @@ pub fn open_media_lightbox(store: Entity<AppStore>, clicked: LightboxItem, cx: &
         // vẽ overlay trong 1-2 khung đầu (gây nháy) trước khi cửa sổ riêng hiện ra.
         s.lightbox_in_window = true;
         s.lightbox = Some(LightboxState { items, index });
+        s.lightbox_focus_seq = s.lightbox_focus_seq.wrapping_add(1);
         cx.notify();
         let need_hydrate = s.logged_in && !active_tid.is_empty() && cached_media.is_empty();
         (s.session_gen, active_tid, need_hydrate)
