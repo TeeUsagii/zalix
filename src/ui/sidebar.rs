@@ -6028,11 +6028,7 @@ fn render_thread_row(
 
     // Active conversation nổi lên như một mini glass card (không dùng khối xanh đặc chói mắt).
     let row_bg = if active {
-        if pal.is_dark {
-            pal.interactive_active
-        } else {
-            pal.elevated_bg
-        }
+        pal.interactive_active
     } else {
         gpui::transparent_black()
     };

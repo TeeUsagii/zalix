@@ -15,3 +15,5 @@ session.json
 *.sqlite*
 .env
 .env.*
+
+.cargo/config.toml

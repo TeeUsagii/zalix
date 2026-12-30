@@ -767,22 +767,27 @@ pub fn light_palette() -> Palette {
     };
 
     let canvas_bg = if blur {
-        hexa(0xd5dde9, 0.72)
+        hexa(0xdfe5ed, 0.78)
     } else {
-        hex(0xd5dde9)
+        hex(0xdfe5ed)
     };
     let island_bg = if blur {
-        hexa(0xffffff, 0.86)
+        hexa(0xeef2f7, 0.90)
     } else {
-        hex(0xfbfcfe)
+        hex(0xeef2f7)
     };
     let elevated_bg = if blur {
-        hexa(0xfafcff, 0.96)
+        hexa(0xf2f5f9, 0.96)
     } else {
-        hex(0xfafcff)
+        hex(0xf2f5f9)
     };
-    let specular_border = hexa(0x0f172a, 0.10);
-    let specular_elevated = hexa(0x0f172a, 0.14);
+    let pinned_bg = if blur {
+        hexa(0xe7ecf3, 0.96)
+    } else {
+        hex(0xe7ecf3)
+    };
+    let specular_border = hexa(0x0f172a, 0.09);
+    let specular_elevated = hexa(0x0f172a, 0.12);
 
     Palette {
         is_dark: false,
@@ -791,12 +796,12 @@ pub fn light_palette() -> Palette {
         canvas_bg,
         island_bg,
         elevated_bg,
-        interactive_bg: hexa(0x0f172a, 0.05),
-        interactive_hover: hexa(0x0f172a, 0.08),
-        interactive_active: hexa(0x0f172a, 0.11),
+        interactive_bg: hexa(0x0f172a, 0.045),
+        interactive_hover: hexa(0x0f172a, 0.075),
+        interactive_active: hex(0xe2e8f0),
         specular_border,
         specular_elevated,
-        control_track: hexa(0x0f172a, 0.05),
+        control_track: hexa(0x0f172a, 0.055),
         bg: canvas_bg,
         bg2: island_bg,
         rail: hex(rail_rgb),
@@ -805,27 +810,27 @@ pub fn light_palette() -> Palette {
         rail_ink: hex(rail_ink),
         rail_hover: hexa(rail_ink, 0.14),
         rail_active: hexa(rail_ink, 0.22),
-        panel2: hex(0xf8fafc),
+        panel2: hex(0xeef2f7),
         chat_bg: island_bg,
-        surface: hex(0xffffff),
-        surface2: hex(0xf1f5f9),
-        surface3: hex(0xe6ebf2),
+        surface: hex(0xf4f6fa),
+        surface2: hex(0xe7ecf3),
+        surface3: hex(0xe2e8f0),
         glass: elevated_bg,
-        border: hexa(0x0f172a, 0.065),
-        line_soft: hexa(0x0f172a, 0.045),
+        border: hexa(0x0f172a, 0.09),
+        line_soft: hexa(0x0f172a, 0.07),
         border_strong: specular_elevated,
-        pinned_bg: elevated_bg,
+        pinned_bg,
         composer_bg: elevated_bg,
         hover_subtle: hexa(0x0f172a, 0.06),
-        text: hexa(0x0f172a, 0.90),
-        text2: hexa(0x0f172a, 0.56),
-        muted: hexa(0x0f172a, 0.36),
-        faint: hexa(0x0f172a, 0.28),
+        text: hex(0x1e293b),
+        text2: hex(0x64748b),
+        muted: hexa(0x64748b, 0.86),
+        faint: hexa(0x64748b, 0.65),
         accent_rgb: acc_rgb,
         accent: hex(acc_rgb),
         accent2: hex(acc2_rgb),
         accent_fg: hex(acc_fg_rgb),
-        accent_soft: hexa(acc_rgb, 0.114),
+        accent_soft: hexa(acc_rgb, 0.115),
         accent_border: hexa(acc_rgb, 0.28),
         accent_ink: hex(ink_rgb),
         accent_grad_start: hex(g0),

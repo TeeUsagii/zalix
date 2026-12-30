@@ -1361,6 +1361,8 @@ impl ChatPaneView {
             .flex_1()
             .min_h(px(0.0))
             .w_full()
+            .rounded_bl(px(GLASS_RADII.island - 1.0))
+            .rounded_br(px(GLASS_RADII.island - 1.0))
             .bg(gpui::transparent_black())
             .overflow_hidden()
             .children(
@@ -1401,6 +1403,8 @@ impl ChatPaneView {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
+            .rounded(px(GLASS_RADII.island))
+            .overflow_hidden()
             .bg(gpui::transparent_black())
             .flex()
             .flex_col()
@@ -1797,6 +1801,7 @@ impl ChatPaneView {
             },
         ));
 
+        let hdr_r = px(GLASS_RADII.island - 1.0);
         div()
             .id("chat-header")
             .h(px(56.0))
@@ -1804,11 +1809,16 @@ impl ChatPaneView {
             .flex_shrink_0()
             .px(px(14.0))
             .pt(px(2.0))
-            .bg(if super::wallpaper::visible(self.store.read(cx)) {
+            .rounded_tl(hdr_r)
+            .rounded_tr(hdr_r)
+            .bg(if !pal.is_dark {
+                pal.elevated_bg
+            } else if super::wallpaper::visible(self.store.read(cx)) {
                 pal.island_bg
             } else {
                 gpui::transparent_black()
             })
+            .when(!pal.is_dark, |d| d.border_b_1().border_color(pal.border))
             .flex()
             .items_center()
             .justify_between()
@@ -3226,9 +3236,13 @@ impl ChatPaneView {
             .pr(px(10.0))
             .py(px(6.0))
             .rounded(px(GLASS_RADII.card))
-            .bg(pal.elevated_bg)
+            .bg(pal.pinned_bg)
             .border_1()
-            .border_color(pal.specular_elevated)
+            .border_color(if pal.is_dark {
+                pal.specular_elevated
+            } else {
+                pal.border
+            })
             .shadow(pal.card_shadow())
             .occlude()
             .flex()

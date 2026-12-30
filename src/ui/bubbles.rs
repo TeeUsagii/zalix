@@ -2072,8 +2072,10 @@ pub fn render_message_row(
                 decor_bubble_background(dc, pal.is_dark)
             } else if *mine {
                 pal.mine.into()
-            } else {
+            } else if pal.is_dark {
                 pal.elevated_bg.into()
+            } else {
+                pal.surface.into()
             };
             let bubble_border = if is_flashing {
                 pal.accent2
@@ -2087,8 +2089,10 @@ pub fn render_message_row(
                 pal.specular_border
             } else if *mine {
                 pal.mine_border
-            } else {
+            } else if pal.is_dark {
                 pal.specular_border
+            } else {
+                hexa(0x0f172a, 0.08)
             };
 
             let r_big = px(GLASS_RADII.bubble);
