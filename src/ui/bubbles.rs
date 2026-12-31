@@ -7884,6 +7884,52 @@ fn render_bubble_rich_text(
     let emoji_px = (font_px * 1.24).round().clamp(16.0, 24.0);
     let line_h = px((font_px * 1.35).round());
 
+    // Khi tin nhắn không chứa sprite emoji Zalo nội tuyến, gộp toàn bộ nhiều dòng
+    // (kể cả dòng trống `\n\n`, URL `<a href="...">` và mã inline) vào MỘT `TextView::html`
+    // duy nhất để bôi đen & `Ctrl+C` giữ nguyên 100% định dạng xuống dòng.
+    let has_inline_emoji = api::tokenize_emoji(&crate::message_code::prose(text))
+        .iter()
+        .any(|p| matches!(p, api::EmojiPart::Emoji { .. }));
+    if !has_inline_emoji {
+        let mut codes = Codes::new(store, cx);
+        let mut html = String::with_capacity(text.len() + 32);
+        for (li, line) in text.split('\n').enumerate() {
+            if li > 0 {
+                html.push_str("<br>");
+            }
+            for piece in copy_code::urls(line) {
+                match piece {
+                    TextLinkPart::Plain(p) => codes.append(&mut html, p),
+                    TextLinkPart::Url(u) => {
+                        html.push_str("<a href=\"");
+                        html.push_str(&escape_html_attr(u));
+                        html.push_str("\">");
+                        html.push_str(&escape_html_plain(u));
+                        html.push_str("</a>");
+                    }
+                }
+            }
+        }
+        let fit_w = text
+            .split('\n')
+            .map(|line| measure_plain_line_px(line, font_px, max_inner_w, false, cx))
+            .fold(44.0f32, f32::max);
+        let tv_id = ElementId::Name(SharedString::from(format!("bub-tv-{seed:x}")));
+        return div()
+            .w(px(fit_w))
+            .max_w(px(max_inner_w))
+            .min_w(px(0.0))
+            .child(
+                codes
+                    .bind(TextView::html(tv_id, html), store, None, cx)
+                    .selectable(true)
+                    .text_size(px(font_px))
+                    .line_height(line_h)
+                    .text_color(color),
+            )
+            .into_any_element();
+    }
+
     let mut col = div()
         .max_w(px(max_inner_w))
         .min_w(px(0.0))

@@ -151,6 +151,29 @@ fn copy_text_via_native_clipboard(text: &str) -> bool {
         .is_some_and(|tx| tx.send(text.to_string()).is_ok())
 }
 
+/// Chuẩn hoá xuống dòng về CRLF (`\r\n`) cho Win32 `CF_UNICODETEXT` và lọc ký tự NUL.
+/// `arboard` trên Windows ghi thẳng chuỗi vào clipboard mà không đổi `\n` → `\r\n`,
+/// khiến nhiều ứng dụng Windows dán bị dính thành 1 dòng.
+#[cfg(any(target_os = "windows", test))]
+fn normalize_windows_clipboard_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str("\r\n");
+            }
+            '\n' => out.push_str("\r\n"),
+            '\0' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub fn copy_to_clipboard(text: &str) -> bool {
     // Linux: ưu tiên process độc lập (`wl-copy`/`xclip`/`xsel`) trước — giữ được clipboard
     // bền kể cả sau khi thoát app và hoạt động từ background/cửa sổ đóng. Máy không cài
@@ -167,7 +190,11 @@ pub fn copy_to_clipboard(text: &str) -> bool {
         }
     }
     if let Ok(mut cb) = arboard::Clipboard::new() {
-        if cb.set_text(text.to_string()).is_ok() {
+        #[cfg(target_os = "windows")]
+        let payload = normalize_windows_clipboard_text(text);
+        #[cfg(not(target_os = "windows"))]
+        let payload = text.to_string();
+        if cb.set_text(payload).is_ok() {
             return true;
         }
     }

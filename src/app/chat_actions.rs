@@ -4998,11 +4998,7 @@ pub fn copy_selected_msgs(store: Entity<AppStore>, cx: &mut App) {
             let Some(m) = s.messages.get(idx) else {
                 continue;
             };
-            let body = if m.text.trim().is_empty() {
-                api::preview_text(m)
-            } else {
-                m.text.clone()
-            };
+            let body = message_copy_text(m);
             if !body.trim().is_empty() {
                 let who = if m.mine {
                     i18n::t(lang, "Bạn", "You").to_string()
@@ -7898,6 +7894,44 @@ pub fn copy_image_url_now(store: Entity<AppStore>, url: String, rot: u32, cx: &m
     .detach();
 }
 
+/// Trích xuất văn bản đầy đủ để sao chép cho 1 tin nhắn, giữ nguyên toàn bộ xuống dòng
+/// và cấu trúc dòng của tin nhắn RTF (không bị cắt ngắn như `preview_text`).
+fn message_copy_text(m: &api::Message) -> String {
+    if !m.text.trim().is_empty() {
+        return m.text.clone();
+    }
+    if let Some(doc) = m.rtf.as_ref().filter(|d| d.is_renderable()) {
+        let mut ord_counters: std::collections::HashMap<u16, usize> =
+            std::collections::HashMap::new();
+        let mut out = Vec::with_capacity(doc.lines.len());
+        for line in &doc.lines {
+            if line.list == zalo_app::rtf::RtfListKind::Ordered {
+                let level = line.indent / 16;
+                let entry = ord_counters.entry(level).or_insert(0);
+                *entry += 1;
+                ord_counters.retain(|&k, _| k <= level);
+            } else {
+                ord_counters.clear();
+            }
+            let mut s = String::new();
+            match line.list {
+                zalo_app::rtf::RtfListKind::Unordered => s.push_str("• "),
+                zalo_app::rtf::RtfListKind::Ordered => {
+                    let n = ord_counters.get(&(line.indent / 16)).copied().unwrap_or(1);
+                    s.push_str(&format!("{n}. "));
+                }
+                zalo_app::rtf::RtfListKind::None => {}
+            }
+            for run in &line.runs {
+                s.push_str(&run.text);
+            }
+            out.push(s);
+        }
+        return out.join("\n");
+    }
+    api::preview_text(m)
+}
+
 pub fn copy_msg(store: Entity<AppStore>, idx: usize, cx: &mut App) {
     let target = {
         let s = store.read(cx);
@@ -7921,12 +7955,7 @@ pub fn copy_msg(store: Entity<AppStore>, idx: usize, cx: &mut App) {
                 None
             }
         } else {
-            let text = if m.text.trim().is_empty() {
-                api::preview_text(&m)
-            } else {
-                m.text
-            };
-            Some(Err(text))
+            Some(Err(message_copy_text(&m)))
         }
     };
     match target {
