@@ -9844,7 +9844,7 @@ dependencies = [
 
 [[package]]
 name = "zalix"
-version = "1.6.7"
+version = "1.6.8"
 dependencies = [
  "ab_glyph",
  "anyhow",

@@ -468,8 +468,9 @@ fn show(req: &NotificationRequest) {
 pub const WINDOWS_AUMID: &str = "me.zalix.desktop";
 
 /// Đăng ký AppUserModelID trong HKCU (`Software\Classes\AppUserModelId\me.zalix.desktop`)
-/// với `DisplayName = "Zalix"` + `IconUri` trỏ tới `zalix.png` và gọi
-/// `SetCurrentProcessExplicitAppUserModelID`. Không cần quyền quản trị, hoạt động cho cả
+/// với `DisplayName = "Zalix"`, `IconUri` trỏ tới `Zalix.ico` (đa độ phân giải 16–256px,
+/// các frame nhỏ BMP-DIB 32-bit BGRA sạch không nén lỗi) + `IconBackgroundColor = "0"`
+/// và gọi `SetCurrentProcessExplicitAppUserModelID`. Không cần quyền quản trị, hoạt động cho cả
 /// bản cài đặt Setup lẫn bản Portable `.zip`.
 #[cfg(target_os = "windows")]
 pub fn ensure_windows_aumid_registered() {
@@ -485,10 +486,14 @@ pub fn ensure_windows_aumid_registered() {
 
     let data_dir = super::window_state::shell_data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
-    let icon_path = data_dir.join("zalix.png");
-    let embedded_icon = include_bytes!("../../assets/zalux.png");
-    let needs_write = std::fs::metadata(&icon_path)
-        .map(|m| m.len() != embedded_icon.len() as u64)
+    // Xoá cache icon cũ (zalux.ico / zalix.png 512px dễ bị Windows Toast downscale nhiễu đen).
+    let _ = std::fs::remove_file(data_dir.join("zalux.ico"));
+    let _ = std::fs::remove_file(data_dir.join("zalix.png"));
+
+    let icon_path = data_dir.join("Zalix.ico");
+    let embedded_icon = include_bytes!("../../assets/Zalix.ico");
+    let needs_write = std::fs::read(&icon_path)
+        .map(|existing| existing.as_slice() != embedded_icon.as_slice())
         .unwrap_or(true);
     if needs_write {
         let _ = std::fs::write(&icon_path, embedded_icon);
@@ -530,6 +535,7 @@ pub fn ensure_windows_aumid_registered() {
         if let Some(icon_str) = icon_path.to_str() {
             set_sz("IconUri", icon_str);
         }
+        set_sz("IconBackgroundColor", "0");
         unsafe {
             let _ = RegCloseKey(hkey);
         }

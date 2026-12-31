@@ -51,7 +51,8 @@ Name: "{autodesktop}\Zalix"; Filename: "{app}\zalix.exe"; IconFilename: "{app}\z
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\me.zalix.desktop"; ValueType: string; ValueName: "DisplayName"; ValueData: "Zalix"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\AppUserModelId\me.zalix.desktop"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\zalix.png"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\me.zalix.desktop"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\zalix.ico"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\me.zalix.desktop"; ValueType: string; ValueName: "IconBackgroundColor"; ValueData: "0"; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\zalix.exe"; Description: "{cm:LaunchProgram,Zalix}"; Flags: nowait postinstall skipifsilent runasoriginaluser

@@ -270,14 +270,14 @@ jobs:
           cp assets/zalux.png dist/Zalix.app/Contents/Resources/zalux.png
 
           # Build multi-resolution Apple .icns icon
-          ICONSET="dist/Zalux.iconset"
+          ICONSET="dist/Zalix.iconset"
           mkdir -p "$ICONSET"
           for sz in 16 32 128 256 512; do
             sips -z $sz $sz assets/zalux-macos.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
             sz2=$((sz * 2))
             sips -z $sz2 $sz2 assets/zalux-macos.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
           done
-          iconutil -c icns "$ICONSET" -o dist/Zalix.app/Contents/Resources/Zalux.icns
+          iconutil -c icns "$ICONSET" -o dist/Zalix.app/Contents/Resources/Zalix.icns
           rm -rf "$ICONSET"
 
           # Bundle libopus.dylib so users don't need Homebrew installed on their Mac
@@ -320,16 +320,16 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleName</key><string>Zalux</string>
-            <key>CFBundleDisplayName</key><string>Zalux</string>
-            <key>CFBundleIdentifier</key><string>io.zalux.ZaluxR</string>
+            <key>CFBundleName</key><string>Zalix</string>
+            <key>CFBundleDisplayName</key><string>Zalix</string>
+            <key>CFBundleIdentifier</key><string>me.zalix.desktop</string>
             <key>CFBundleExecutable</key><string>zalix</string>
-            <key>CFBundleIconFile</key><string>Zalux</string>
+            <key>CFBundleIconFile</key><string>Zalix</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>NSHighResolutionCapable</key><true/>
-            <key>NSMicrophoneUsageDescription</key><string>Zalux uses your microphone for 1-1 and group calls.</string>
-            <key>NSCameraUsageDescription</key><string>Zalux uses your camera for video calls.</string>
+            <key>NSMicrophoneUsageDescription</key><string>Zalix uses your microphone for 1-1 and group calls.</string>
+            <key>NSCameraUsageDescription</key><string>Zalix uses your camera for video calls.</string>
           </dict>
           </plist>
           EOF
@@ -350,7 +350,7 @@ jobs:
           ln -s /Applications dist/dmg-root/Applications
           DMG_SIZE_MB=$(( $(du -sm dist/dmg-root | awk '{print $1}') + 48 ))
           for attempt in 1 2 3; do
-            if hdiutil create -volname "Zalux" -srcfolder dist/dmg-root -size "${DMG_SIZE_MB}m" -ov -format UDZO "dist/Zalix-macos-arm64.dmg"; then
+            if hdiutil create -volname "Zalix" -srcfolder dist/dmg-root -size "${DMG_SIZE_MB}m" -ov -format UDZO "dist/Zalix-macos-arm64.dmg"; then
               break
             fi
             [ "$attempt" -eq 3 ] && exit 1
@@ -359,7 +359,7 @@ jobs:
           rm -rf dist/dmg-root
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: zalux-macos-arm64
+          name: zalix-macos-arm64
           path: |
             dist/*.dmg
             dist/*.app.tar.gz
@@ -400,14 +400,14 @@ jobs:
           cp "target/x86_64-apple-darwin/release/zalix" "$BIN"
           cp assets/zalux.png dist/Zalix.app/Contents/Resources/zalux.png
 
-          ICONSET="dist/Zalux.iconset"
+          ICONSET="dist/Zalix.iconset"
           mkdir -p "$ICONSET"
           for sz in 16 32 128 256 512; do
             sips -z $sz $sz assets/zalux-macos.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
             sz2=$((sz * 2))
             sips -z $sz2 $sz2 assets/zalux-macos.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
           done
-          iconutil -c icns "$ICONSET" -o dist/Zalix.app/Contents/Resources/Zalux.icns
+          iconutil -c icns "$ICONSET" -o dist/Zalix.app/Contents/Resources/Zalix.icns
           rm -rf "$ICONSET"
 
           OPUS_DYLIB=$(otool -L "$BIN" | awk '/libopus.*\.dylib/ {print $1; exit}')
@@ -449,16 +449,16 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleName</key><string>Zalux</string>
-            <key>CFBundleDisplayName</key><string>Zalux</string>
-            <key>CFBundleIdentifier</key><string>io.zalux.ZaluxR</string>
+            <key>CFBundleName</key><string>Zalix</string>
+            <key>CFBundleDisplayName</key><string>Zalix</string>
+            <key>CFBundleIdentifier</key><string>me.zalix.desktop</string>
             <key>CFBundleExecutable</key><string>zalix</string>
-            <key>CFBundleIconFile</key><string>Zalux</string>
+            <key>CFBundleIconFile</key><string>Zalix</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>NSHighResolutionCapable</key><true/>
-            <key>NSMicrophoneUsageDescription</key><string>Zalux uses your microphone for 1-1 and group calls.</string>
-            <key>NSCameraUsageDescription</key><string>Zalux uses your camera for video calls.</string>
+            <key>NSMicrophoneUsageDescription</key><string>Zalix uses your microphone for 1-1 and group calls.</string>
+            <key>NSCameraUsageDescription</key><string>Zalix uses your camera for video calls.</string>
           </dict>
           </plist>
           EOF
@@ -479,7 +479,7 @@ jobs:
           ln -s /Applications dist/dmg-root/Applications
           DMG_SIZE_MB=$(( $(du -sm dist/dmg-root | awk '{print $1}') + 48 ))
           for attempt in 1 2 3; do
-            if hdiutil create -volname "Zalux" -srcfolder dist/dmg-root -size "${DMG_SIZE_MB}m" -ov -format UDZO "dist/Zalix-macos-x64.dmg"; then
+            if hdiutil create -volname "Zalix" -srcfolder dist/dmg-root -size "${DMG_SIZE_MB}m" -ov -format UDZO "dist/Zalix-macos-x64.dmg"; then
               break
             fi
             [ "$attempt" -eq 3 ] && exit 1
@@ -488,7 +488,7 @@ jobs:
           rm -rf dist/dmg-root
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: zalux-macos-x64
+          name: zalix-macos-x64
           path: |
             dist/*.dmg
             dist/*.app.tar.gz
